@@ -21,7 +21,11 @@ def prepare():
     shutil.copyfile(ROOT / 'tests/security/supabase/config.toml', local_supabase / 'config.toml')
     shutil.copyfile(ROOT / 'tests/security/fixtures/bf_baseline.sql', migrations / '20261006000000_baseline.sql')
     for source in (ROOT / 'supabase/migrations').glob('*.sql'):
-        shutil.copyfile(source, migrations / source.name)
+        if source.name=='202610070002_access_enforce.sql':
+            # This approval is specific to the virtual legacy table in bf_baseline.sql.
+            (migrations/source.name).write_text("SET bf.security_legacy_tables='[\"public.users\"]';\n"+source.read_text())
+        else:
+            shutil.copyfile(source, migrations / source.name)
     tests = local_supabase / 'tests'
     tests.mkdir(exist_ok=True)
     for source in (ROOT / 'supabase/tests').glob('*.sql'):
