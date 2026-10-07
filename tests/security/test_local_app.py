@@ -114,6 +114,20 @@ class LocalAppTests(unittest.TestCase):
         status,_,_=self.request('/rest/v1/project_members?select=*,users(*)')
         self.assertEqual(status,403)
 
+    def test_page_reload_disconnect_does_not_raise_or_retry_error_response(self):
+        class ClosedBrowser:
+            command='GET'
+            def send_response(self,*args):pass
+            def send_header(self,*args):pass
+            def end_headers(self):pass
+            @property
+            def wfile(self):return self
+            def write(self,data):raise BrokenPipeError('browser disconnected')
+        failures=[]
+        try:self.server.RequestHandlerClass.reply(ClosedBrowser(),200,b'virtual response')
+        except OSError as error:failures.append(type(error).__name__)
+        self.assertEqual(failures,[])
+
 class PrivateBucketTests(unittest.TestCase):
     def test_upload_preparation_creates_private_bucket_without_changing_legacy(self):
         from scripts.local_app import Upstream

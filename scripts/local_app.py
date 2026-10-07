@@ -79,12 +79,15 @@ def create_server(root,remote,user_id,port=8765):
         def log_message(self,*args):pass
         def reply(self,status,data=b'',content_type='application/json',extra=None):
             if not isinstance(data,bytes):data=json.dumps(data,ensure_ascii=False).encode()
-            self.send_response(status);self.send_header('Content-Type',content_type)
-            self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store')
-            self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer')
-            for key,value in (extra or {}).items():self.send_header(key,value)
-            self.end_headers()
-            if self.command!='HEAD':self.wfile.write(data)
+            try:
+                self.send_response(status);self.send_header('Content-Type',content_type)
+                self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store')
+                self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer')
+                for key,value in (extra or {}).items():self.send_header(key,value)
+                self.end_headers()
+                if self.command!='HEAD':self.wfile.write(data)
+            except (BrokenPipeError,ConnectionResetError):
+                return  # Page reload/navigation intentionally closes pending responses.
         def guard(self,session=True):
             expected={f'127.0.0.1:{self.server.server_port}',f'localhost:{self.server.server_port}'}
             host=self.headers.get('Host','')
@@ -182,6 +185,7 @@ def create_server(root,remote,user_id,port=8765):
                 if path.startswith('/assets/') and not target.is_relative_to(root/'assets'):raise AuthError(404,'INVALID_INPUT')
                 if self.command not in ('GET','HEAD') or not allowed or not target.is_relative_to(root) or not target.is_file():raise AuthError(404,'INVALID_INPUT')
                 self.reply(200,target.read_bytes(),mimetypes.guess_type(str(target))[0] or 'application/octet-stream')
+            except (BrokenPipeError,ConnectionResetError):pass
             except AuthError as error:self.reply(error.status,error.payload())
             except (ValueError,TypeError,KeyError):self.reply(400,AuthError(400,'INVALID_INPUT').payload())
             except (ServiceError,OSError):self.reply(503,AuthError(503,'SERVICE_UNAVAILABLE').payload())
