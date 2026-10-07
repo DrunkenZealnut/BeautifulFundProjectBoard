@@ -56,6 +56,14 @@ class EvidenceTransport:
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_migrated_image_keeps_image_content_type(self):
+        server=SupabaseServer('http://localhost:56321','local-test-key');server.opener=Mock()
+        server.opener.open.return_value.__enter__=Mock(return_value=BytesIO(b'{}'))
+        server.opener.open.return_value.__exit__=Mock(return_value=False)
+        server.upload('organization-private','organization/virtual/seal.png',b'virtual bytes')
+        request=server.opener.open.call_args.args[0]
+        self.assertEqual(request.get_header('Content-type'),'image/png')
+
     def test_storage_not_found_payload_normalizes_http_400_to_404(self):
         server=SupabaseServer('http://localhost:56321','local-test-key')
         server.opener=Mock()
@@ -87,6 +95,12 @@ class EvidenceTests(unittest.TestCase):
             server,approval=self.public_fixture(category,execution)
             with self.assertRaises(ValueError):plan_evidence(server,approved_assets=[approval])
             self.assertFalse(any(b=='newsletter-assets' for b,p in server.files))
+
+    def test_photo_shared_with_financial_evidence_cannot_be_published(self):
+        server,approval=self.public_fixture()
+        server.rows['documents'][0].update(file_path='photo.jpg',bucket_id='attachments')
+        with self.assertRaises(ValueError):plan_evidence(server,approved_assets=[approval])
+        self.assertFalse(any(bucket=='newsletter-assets' for bucket,path in server.files))
 
     def test_changed_content_or_inactive_approver_prevents_public_upload(self):
         for change in ('content','approver'):

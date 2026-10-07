@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(10);
+SELECT plan(11);
 SELECT is((SELECT public FROM storage.buckets WHERE id='attachments'),false,'Legacy mixed bucket is private');
 SELECT is((SELECT public FROM storage.buckets WHERE id='execution-evidence'),false,'Evidence bucket is private');
 INSERT INTO auth.users(id) SELECT ('90000000-0000-0000-0000-'||lpad(i::text,12,'0'))::uuid FROM generate_series(1,4)i ON CONFLICT DO NOTHING;
@@ -31,6 +31,12 @@ CREATE POLICY unrelated_future_public_read ON storage.objects FOR SELECT TO anon
 SET LOCAL ROLE anon;
 SELECT is((SELECT count(*)::integer FROM storage.objects WHERE bucket_id='execution-evidence'),0,'Broad unrelated policy cannot reopen managed evidence');
 SELECT is((SELECT count(*)::integer FROM storage.objects WHERE bucket_id='other-app'),1,'Unrelated bucket retains its read rule');
+RESET ROLE;
+INSERT INTO bf.galleries(id,title,category,image_path,uploaded_by,project_id,is_public)
+ VALUES('60000000-0000-0000-0000-000000000001','virtual receipt','영수증','placeholder','10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001',true);
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims','{"sub":"90000000-0000-0000-0000-000000000001","role":"authenticated"}',true);
+SELECT throws_ok($$INSERT INTO bf.public_assets(source_gallery_id,project_id,file_path,sha256,approved_by) VALUES('60000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001/60000000-0000-0000-0000-000000000001/receipt.png',repeat('a',64),'10000000-0000-0000-0000-000000000001')$$,'42501',NULL,'Even admin cannot approve a receipt as a public asset');
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

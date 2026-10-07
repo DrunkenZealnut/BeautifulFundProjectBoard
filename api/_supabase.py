@@ -1,6 +1,7 @@
 """Small server-only Supabase REST client; credentials never enter exception messages."""
 import json
 import os
+import mimetypes
 from urllib.parse import urlsplit, quote
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.error import HTTPError, URLError
@@ -52,7 +53,7 @@ class SupabaseServer:
 
     def _storage_bytes(self,method,bucket,path,data=None):
         uri='/storage/v1/object/'+('authenticated/' if method=='GET' else '')+quote(bucket,safe='')+'/'+quote(path,safe='/')
-        headers={'apikey':self.key,'Authorization':'Bearer '+self.key,'Content-Type':'application/octet-stream',
+        headers={'apikey':self.key,'Authorization':'Bearer '+self.key,'Content-Type':mimetypes.guess_type(path)[0] or 'application/octet-stream',
                  'x-upsert':'false'}
         try:
             with self.opener.open(Request(self.url+uri,headers=headers,data=data,method=method),timeout=30) as response:
@@ -63,6 +64,7 @@ class SupabaseServer:
                 error=json.loads(exc.read(4096))
                 if method=='GET' and error.get('error') in ('not_found','NoSuchKey') and str(error.get('statusCode'))=='404':status=404
             except (ValueError,OSError):pass
+            exc.close()
             raise ServiceError(status) from None
         except (URLError,TimeoutError,OSError):raise ServiceError() from None
 

@@ -56,3 +56,10 @@ test('password change installs returned reauthenticated session',async()=>{
   const client=createClient(supabase,async()=>Response.json({profile:state.profile,session:{access_token:'new',refresh_token:'new-refresh'}}));
   await client.restore();await client.changePassword('old-password','new-password');assert.equal(state.session.access_token,'new');
 });
+test('project scope invalidation discards old project responses without signing out',async()=>{
+ const {supabase,state}=fixture();state.session={access_token:'old'};let release;
+ const client=createClient(supabase,()=>new Promise(r=>release=r));await client.restore();
+ const pending=client.databaseFetch('https://virtual.example/rest/v1/documents');
+ client.invalidateScope();release(new Response('old project'));
+ await assert.rejects(pending,{name:'AbortError'});assert.equal((await client.restore()).id,'business-1');
+});

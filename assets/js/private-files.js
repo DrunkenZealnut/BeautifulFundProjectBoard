@@ -1,0 +1,62 @@
+(function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else{root.BF=root.BF||{};root.BF.files=api;}})(globalThis,function(){
+ 'use strict';
+ const buckets=['attachments','execution-evidence','project-files','organization-private','newsletter-assets'];
+ function createClient(supabase,serverUrl){
+  const urls=new Map();let disposed=false;
+  function location(record,column='file_path'){
+   let bucket=column==='thumbnail_path'?record.thumbnail_bucket_id:record.bucket_id,path=record[column];
+   if(!buckets.includes(bucket)||!path||path==='placeholder')throw new Error('파일 저장 위치 확인이 필요합니다.');
+   if(path.startsWith('storage://')){const url=new URL(path);if(url.hostname!==bucket)throw new Error('파일 위치가 일치하지 않습니다.');path=decodeURIComponent(url.pathname.slice(1));}
+   else if(/^https?:/.test(path)){
+    const url=new URL(path),prefix='/storage/v1/object/';
+    if(url.origin!==new URL(serverUrl).origin||!url.pathname.startsWith(prefix))throw new Error('외부 파일 URL은 사용할 수 없습니다.');
+    let suffix=url.pathname.slice(prefix.length).replace(/^(public|authenticated)\//,'');
+    if(!suffix.startsWith(bucket+'/'))throw new Error('파일 버킷이 일치하지 않습니다.');
+    path=decodeURIComponent(suffix.slice(bucket.length+1));
+   }
+   if(path.startsWith('/')||path.split('/').some(p=>p==='..'||p==='.')||path.includes('\\'))throw new Error('파일 경로가 올바르지 않습니다.');
+   return {bucket,path};
+  }
+  async function download(record,column){
+   if(disposed)throw Object.assign(new Error('세션이 종료되었습니다.'),{name:'AbortError'});
+   const {bucket,path}=location(record,column);const result=await supabase.storage.from(bucket).download(path);
+   if(result.error||!result.data)throw new Error('파일을 다운로드하지 못했습니다. 권한과 업로드 상태를 확인해주세요.');
+   return result.data;
+  }
+  async function preview(record,column){
+   const {bucket,path}=location(record,column),key=bucket+'/'+path;
+   if(urls.has(key))return urls.get(key);
+   const blob=await download(record,column);
+   if(disposed)throw Object.assign(new Error('세션이 종료되었습니다.'),{name:'AbortError'});
+   if(urls.has(key))return urls.get(key);
+   const url=URL.createObjectURL(blob);urls.set(key,url);return url;
+  }
+  async function retry(record,file){
+   const {bucket,path}=location(record);
+   if(!['execution-evidence','project-files'].includes(bucket))throw new Error('비공개 사업 파일만 업로드할 수 있습니다.');
+   const result=await supabase.storage.from(bucket).upload(path,file,{upsert:false});
+   if(result.error){
+    // A lost upload response may have left the identical bytes at the target.
+    if(String(result.error.statusCode||result.error.status)==='409'){
+     const existing=await download(record),left=new Uint8Array(await existing.arrayBuffer()),right=new Uint8Array(await file.arrayBuffer());
+     if(left.length===right.length&&left.every((value,index)=>value===right[index]))return record;
+    }
+    throw Object.assign(new Error('자료 등록 후 파일 업로드에 실패했습니다. 동일 파일로 재시도해주세요.'),{record});
+   }
+   return record;
+  }
+  async function upload(table,metadata,file,projectId){
+   if(!['documents','attachments'].includes(table)||!/^[-a-f0-9]{36}$/i.test(projectId||''))throw new Error('사업 배정 확인이 필요합니다.');
+   const id=crypto.randomUUID(),name=(file.name||'file').replace(/[^a-zA-Z0-9가-힣._-]/g,'_');
+   const record={...metadata,id,bucket_id:table==='documents'?'execution-evidence':'project-files',file_path:projectId+'/'+id+'/'+name,file_size:file.size};
+   const result=await supabase.from(table).insert(record).select().single();
+   if(result.error||!result.data)throw new Error('파일 자료를 등록하지 못했습니다. 업로드를 시작하지 않았습니다.');
+   return retry(result.data,file);
+  }
+  return {upload,retry,download,preview,location,
+   async remove(record){const {bucket,path}=location(record);const result=await supabase.storage.from(bucket).remove([path]);if(result.error)throw new Error('파일을 삭제하지 못했습니다.');},
+   dispose(){disposed=true;for(const url of urls.values())URL.revokeObjectURL(url);urls.clear();}
+  };
+ }
+ return {createClient};
+});

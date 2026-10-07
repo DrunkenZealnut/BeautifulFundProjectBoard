@@ -74,6 +74,18 @@ def validate_approval(entry,server):
         raise ValueError('Photo is not eligible for publication')
     if len(admins)!=1 or admins[0].get('role')!='admin' or not admins[0].get('is_active'):
         raise ValueError('Approval requires an active administrator')
+    source=(entry['source_bucket'],entry['source_path'])
+    galleries={row['id']:row for row in all_rows(server,'galleries')}
+    for table in ('documents','attachments','galleries','system_settings'):
+        for row in all_rows(server,table):
+            private=(table=='documents' or (table=='system_settings' and row.get('setting_key')=='org_seal')
+                     or (table=='attachments' and (row.get('execution_id') or galleries.get(row.get('gallery_id'),{}).get('category')=='영수증'))
+                     or (table=='galleries' and (row.get('execution_id') or row.get('category')=='영수증')))
+            if not private:continue
+            for column in ('file_path','image_path','thumbnail_path','setting_value'):
+                bucket='thumbnail_bucket_id' if column=='thumbnail_path' else 'bucket_id'
+                if source_location(server,row.get(bucket) or row.get('bucket_id') or 'attachments',row.get(column))==source:
+                    raise ValueError('Photo is also referenced as private evidence')
 
 
 def plan_evidence(server,approved_assets=None):

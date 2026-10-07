@@ -18,7 +18,10 @@ DROP POLICY IF EXISTS public_assets_read ON bf.public_assets;
 CREATE POLICY public_assets_read ON bf.public_assets FOR SELECT TO authenticated USING(bf.has_project_access(project_id));
 DROP POLICY IF EXISTS public_assets_admin_write ON bf.public_assets;
 CREATE POLICY public_assets_admin_write ON bf.public_assets FOR ALL TO authenticated USING(bf.active_role()='admin')
- WITH CHECK(bf.active_role()='admin' AND approved_by=bf.active_user_id());
+ WITH CHECK(bf.active_role()='admin' AND approved_by=bf.active_user_id() AND EXISTS(
+  SELECT 1 FROM bf.galleries g WHERE g.id=public_assets.source_gallery_id AND g.project_id=public_assets.project_id
+   AND g.is_public IS TRUE AND g.category<>'영수증' AND g.execution_id IS NULL
+   AND public_assets.file_path LIKE g.project_id::text||'/'||g.id::text||'/%'));
 
 INSERT INTO storage.buckets(id,name,public) VALUES
  ('execution-evidence','execution-evidence',false),('project-files','project-files',false),
@@ -67,7 +70,9 @@ BEGIN
   SELECT EXISTS(SELECT 1 FROM bf.public_assets p WHERE p.file_path=object_name
    AND object_name LIKE p.project_id::text||'/'||p.source_gallery_id::text||'/%'
    AND (role_name='admin' OR bf.can_read_parent('gallery',p.source_gallery_id))
-   AND (access_mode='read' OR (role_name='admin' AND p.approved_by=bf.active_user_id()))) INTO permitted;
+   AND (access_mode='read' OR (role_name='admin' AND p.approved_by=bf.active_user_id() AND EXISTS(
+    SELECT 1 FROM bf.galleries g WHERE g.id=p.source_gallery_id AND g.project_id=p.project_id
+     AND g.is_public IS TRUE AND g.category<>'영수증' AND g.execution_id IS NULL)))) INTO permitted;
  END IF;
  RETURN COALESCE(permitted,false);
 END $$;

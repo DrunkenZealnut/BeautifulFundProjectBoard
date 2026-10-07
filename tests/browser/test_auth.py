@@ -33,9 +33,11 @@ class AuthBrowserTests(unittest.TestCase):
         self.addCleanup(self.context.close)
         self.page=self.context.new_page();self.errors=[];self.external=[];self.calls=[]
         self.page.on('pageerror',lambda error:self.errors.append(str(error)))
-        self.page.on('console',lambda message:self.errors.append(message.text) if message.type=='error' else None)
+        self.page.on('console',lambda message:self.errors.append(message.text) if message.type=='error' and not (getattr(self,'admin_failure',False) and message.text=='Failed to load resource: the server responded with a status of 400 (Bad Request)') else None)
         self.profile=dict(id=UID,username='virtual-admin',name='가상 관리자',email='virtual@example.test',role=role,phone='',organization='가상 기관',position='')
         self.inactive=inactive
+        self.admin_failure=False;self.admin_calls=[]
+        self.rows={'users':[dict(self.profile,is_active=True),dict(id='10000000-0000-0000-0000-000000000002',username='virtual-staff',name='가상 직원',email='staff@example.test',role='staff',is_active=True)],'projects':[dict(id=PID,name='가상 사업',organization='가상 기관',year=2026,is_active=True)]}
         self.session=dict(access_token=token(),refresh_token='virtual-refresh',expires_in=3600,token_type='bearer',user={'id':AID,'email':'virtual@example.test','aud':'authenticated','role':'authenticated'})
         init="window.BF_LOCAL_CONFIG={supabaseUrl:'"+DB+"',supabaseKey:'local-test-anon-key'};"
         if forged:init+="localStorage.setItem('bf_user_session',JSON.stringify({id:'forged',role:'admin',expiresAt:9999999999999}));"
@@ -47,16 +49,35 @@ class AuthBrowserTests(unittest.TestCase):
         if url in ASSETS:
             route.fulfill(status=200,content_type='application/javascript',body=asset_path(url).read_bytes());return
         if parsed.netloc not in ('127.0.0.1:8877','127.0.0.1:56321'):
-            if 'supabase.co' in parsed.netloc or 'vercel.app' in parsed.netloc:self.external.append(url)
+            if 'supabase.co' in parsed.netloc or 'vercel.app' in parsed.netloc or request.resource_type not in ('script','stylesheet','font'):self.external.append(url)
             route.fulfill(status=200,content_type='application/javascript',body='');return
         if parsed.netloc=='127.0.0.1:56321':
+            if parsed.path.startswith('/storage/'):
+                self.calls.append((parsed.path,request.method,None,request.headers))
+                if request.method=='GET':route.fulfill(status=200,content_type='text/plain',body='virtual evidence')
+                else:route.fulfill(status=200,json={'Key':parsed.path,'Id':'virtual-object'})
+                return
             self.calls.append((parsed.path,request.method,request.post_data,request.headers))
             if parsed.path.startswith('/auth/v1/'):
                 value=self.session if parsed.path.endswith('/token') else self.session['user']
             elif parsed.path=='/rest/v1/rpc/current_profile':value=None if self.inactive else self.profile
-            elif parsed.path=='/rest/v1/rpc/app_capabilities':value={'comments':'typed','comment_author_name':False}
-            elif parsed.path=='/rest/v1/projects':value=[dict(id=PID,name='가상 사업',organization='가상 기관',year=2026,is_active=True)]
-            else:value=[]
+            elif parsed.path=='/rest/v1/rpc/app_capabilities':value={'comment_shape':'typed_parent','comment_author_name':False}
+            elif parsed.path=='/rest/v1/rpc/execution_summaries':value=[dict(id='30000000-0000-0000-0000-000000000001',project_id=PID,execution_date='2026-10-01',budget_item_name='가상 항목',amount=12000,status='pending',recipient='PRIVATE_PAYEE',description='PRIVATE_DESCRIPTION',notes='PRIVATE_NOTES')]
+            else:
+                table=parsed.path.rsplit('/',1)[-1];values=self.rows.setdefault(table,[])
+                query=parse_qs(parsed.query)
+                filtered=values
+                for key,terms in query.items():
+                    if terms[0].startswith('eq.'):filtered=[row for row in filtered if str(row.get(key))==terms[0][3:]]
+                if request.method=='POST':
+                    body=json.loads(request.post_data or '{}');created=body if isinstance(body,list) else [body]
+                    for row in created:row.setdefault('id','70000000-0000-0000-0000-'+str(len(values)+1).zfill(12));row.setdefault('created_at','2026-10-07T00:00:00Z')
+                    values.extend(created);value=created
+                elif request.method=='PATCH':
+                    body=json.loads(request.post_data or '{}')
+                    for row in filtered:row.update(body)
+                    value=filtered
+                else:value=filtered
             singular='application/vnd.pgrst.object+json' in request.headers.get('accept','')
             if singular and isinstance(value,list):value=value[0] if value else None
             route.fulfill(status=200,json=value,headers={'Access-Control-Allow-Origin':ORIGIN,'Access-Control-Allow-Headers':'*','content-range':'0-0/0'});return
@@ -65,6 +86,19 @@ class AuthBrowserTests(unittest.TestCase):
             if data.get('action')=='login':route.fulfill(status=200,json={'session':self.session,'profile':self.profile})
             else:route.fulfill(status=200,json={'profile':self.profile})
             return
+        if parsed.path=='/api/admin-users':
+            data=json.loads(request.post_data or '{}');self.admin_calls.append(data)
+            fields=data['fields'];action=data['action']
+            if self.admin_failure or (action=='create' and 'is_active' in fields):
+                route.fulfill(status=400,json={'error':{'message':'가상 계정 작업 실패'}});return
+            if action=='create':
+                profile={key:value for key,value in fields.items() if key!='password'}
+                profile.update(id='10000000-0000-0000-0000-000000000005',is_active=True);self.rows['users'].append(profile)
+            else:
+                profile=next(row for row in self.rows['users'] if row['id']==fields['id'])
+                if action in ('disable','restore'):profile['is_active']=action=='restore'
+                elif action=='update':profile.update(fields)
+            route.fulfill(status=200,json={'profile':profile});return
         path=ROOT/parsed.path.lstrip('/')
         if path.is_file():
             mime='text/html' if path.suffix=='.html' else 'application/javascript' if path.suffix=='.js' else 'text/plain'
@@ -99,5 +133,94 @@ class AuthBrowserTests(unittest.TestCase):
         self.page.get_by_role('button',name='로그인',exact=True).click()
         expect(self.page.locator('.login-error')).to_be_visible(timeout=15000)
         self.assertFalse(any(path.startswith('/rest/') and not path.endswith('current_profile') for path,*_ in self.calls));self.assert_clean()
+
+    def test_viewer_uses_summary_and_safe_settings_without_private_sources(self):
+        self.setup_page(role='viewer');self.login();self.page.wait_for_timeout(250)
+        forbidden={'budget_executions','recipients','system_settings','documents','schools','newsletters','payee_budget_rules'}
+        self.assertFalse(any(path.rsplit('/',1)[-1] in forbidden for path,*_ in self.calls))
+        self.assertTrue(any(path.endswith('/execution_summaries') for path,*_ in self.calls))
+        self.page.get_by_role('button',name='💰 예산관리',exact=True).click()
+        self.assertEqual(self.page.get_by_role('button',name='📝 집행등록',exact=True).count(),0)
+        self.assertNotIn('PRIVATE_',self.page.locator('#root').inner_text());self.assert_clean()
+
+    def test_participant_has_no_finance_or_admin_controls(self):
+        self.setup_page(role='participant');self.login();self.page.wait_for_timeout(250)
+        self.assertEqual(self.page.get_by_role('button',name='💰 예산관리',exact=True).count(),0)
+        self.assertEqual(self.page.get_by_role('button',name='⚙️ 관리자',exact=True).count(),0)
+        self.assertFalse(any(path.endswith('/budget_executions') or path.endswith('/execution_summaries') for path,*_ in self.calls));self.assert_clean()
+
+    def open_new_user(self):
+        self.page.get_by_role('button',name='⚙️ 관리자',exact=True).click()
+        self.page.get_by_role('button',name='+ 새 사용자 추가',exact=True).click()
+        self.page.get_by_placeholder('영문 아이디').fill('virtual-new')
+        self.page.get_by_placeholder('사용자 이름').fill('가상 새 직원')
+        self.page.get_by_placeholder('비밀번호 입력',exact=True).fill('virtual-password-88')
+        self.page.get_by_placeholder('email@example.com').fill('virtual-new@example.test')
+    def test_admin_create_disable_restore_use_api_without_hash_writes(self):
+        self.setup_page();self.login();self.open_new_user()
+        self.page.get_by_role('button',name='사용자 추가',exact=True).click()
+        expect(self.page.locator('.success-message')).to_contain_text('추가되었습니다')
+        row=self.page.get_by_role('row').filter(has_text='virtual-new');self.page.on('dialog',lambda dialog:dialog.accept())
+        row.get_by_role('button',name='삭제',exact=True).click()
+        expect(self.page.locator('.success-message')).to_contain_text('비활성화')
+        row.get_by_role('button',name='복원',exact=True).click()
+        expect(self.page.locator('.success-message')).to_contain_text('복원')
+        self.assertEqual([call['action'] for call in self.admin_calls],['create','disable','restore'])
+        self.assertFalse(any(path.endswith('/users') and method!='GET' for path,method,*_ in self.calls));self.assert_clean()
+    def test_failed_admin_create_preserves_input_and_shows_no_success(self):
+        self.setup_page();self.login();self.open_new_user();self.admin_failure=True
+        self.page.get_by_role('button',name='사용자 추가',exact=True).click()
+        expect(self.page.locator('.error-message')).to_contain_text('실패')
+        expect(self.page.get_by_placeholder('영문 아이디')).to_have_value('virtual-new')
+        self.assertEqual(self.page.locator('.success-message').count(),0);self.assert_clean()
+
+    def test_staff_history_edits_only_own_pending_and_has_no_approval(self):
+        self.setup_page(role='staff')
+        self.rows['budget_executions']=[dict(id='30000000-0000-0000-0000-'+str(i).zfill(12),project_id=PID,created_by=owner,status=status,execution_date='2026-10-01',subcategory_name='가상 분류',budget_item_name='가상 항목',amount=12000,type='기타',description='가상 집행') for i,(owner,status) in enumerate([(UID,'pending'),('other','pending'),(UID,'approved')],1)]
+        self.login();self.page.get_by_role('button',name='💰 예산관리',exact=True).click()
+        self.page.get_by_role('button',name='📋 집행내역',exact=True).click()
+        expect(self.page.get_by_role('button',name='✏️ 수정',exact=True)).to_have_count(1)
+        self.assertEqual(self.page.get_by_role('button',name='✅ 승인',exact=True).count(),0)
+        self.assertEqual(self.page.get_by_role('button',name='일괄 승인',exact=True).count(),0);self.assert_clean()
+
+    def test_admin_schedule_board_gallery_and_evidence_registration(self):
+        self.setup_page();self.login();self.page.on('dialog',lambda dialog:dialog.accept())
+        self.page.get_by_role('button',name='📅 일정관리',exact=True).click()
+        self.page.get_by_role('button',name='+ 일정 추가',exact=True).click()
+        self.page.get_by_placeholder('일정 제목',exact=True).fill('가상 일정 등록')
+        self.page.get_by_role('button',name='등록',exact=True).click()
+        self.page.get_by_role('button',name='📋 게시판',exact=True).click()
+        self.page.get_by_role('button',name='✏️ 글쓰기',exact=True).click()
+        self.page.get_by_placeholder('제목을 입력하세요',exact=True).fill('가상 게시글 등록')
+        self.page.locator('[contenteditable=true]').fill('가상 게시글 내용')
+        self.page.get_by_placeholder('비밀번호를 입력하세요',exact=True).fill('virtual-post-password')
+        self.page.locator('.content-area input[type=file]').set_input_files({'name':'board.txt','mimeType':'text/plain','buffer':b'virtual attachment'})
+        self.page.get_by_role('button',name='등록',exact=True).click()
+        expect(self.page.get_by_text('가상 게시글 등록',exact=True)).to_be_visible()
+        self.page.get_by_role('button',name='📸 갤러리',exact=True).click()
+        self.page.get_by_role('button',name='✏️ 글쓰기',exact=True).click()
+        self.page.get_by_placeholder('사진 제목을 입력하세요',exact=True).fill('가상 갤러리 등록')
+        self.page.get_by_placeholder('비밀번호를 입력하세요',exact=True).fill('virtual-photo-password')
+        self.page.get_by_role('button',name='등록',exact=True).click()
+        expect(self.page.get_by_text('가상 갤러리 등록',exact=True)).to_be_visible()
+        self.page.get_by_role('button',name='💰 예산관리',exact=True).click()
+        self.page.get_by_role('button',name='📝 집행등록',exact=True).click()
+        self.page.locator('.form-group').filter(has=self.page.locator('label',has_text='예산 분류')).locator('select').select_option(index=1)
+        self.page.locator('.form-group').filter(has=self.page.locator('label',has_text='예산 항목')).locator('select').select_option(index=1)
+        self.page.get_by_placeholder('금액 입력',exact=True).fill('12000')
+        self.page.locator('.form-group').filter(has=self.page.locator('label',has_text='결제 방법')).locator('select').select_option(label='카드')
+        self.page.get_by_placeholder('집행 내용 상세 설명',exact=True).fill('가상 집행 등록')
+        self.page.get_by_role('button',name='💾 등록하기',exact=True).click()
+        self.page.get_by_role('button',name='📋 집행내역',exact=True).click()
+        expect(self.page.get_by_text('가상 집행 등록',exact=True)).to_be_visible()
+        with self.page.expect_file_chooser() as chooser:
+            self.page.get_by_role('button',name='📎 첨부하기',exact=True).first.click()
+        chooser.value.set_files({'name':'evidence.txt','mimeType':'text/plain','buffer':b'virtual evidence'})
+        expect(self.page.get_by_role('button',name='⬇️ evidence.txt',exact=True)).to_be_visible()
+        for table in ['schedules','boards','galleries','budget_executions']:
+            self.assertEqual(self.rows[table][0]['project_id'],PID)
+        uploads=[path for path,method,*_ in self.calls if method=='POST' and path.startswith('/storage/')]
+        self.assertTrue(any('/execution-evidence/'+PID+'/' in path for path in uploads))
+        self.assertTrue(any('/project-files/'+PID+'/' in path for path in uploads));self.assert_clean()
 
 if __name__=='__main__':unittest.main()

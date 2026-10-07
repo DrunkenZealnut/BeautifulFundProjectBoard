@@ -6,7 +6,7 @@
   'use strict';
   const invalidated=()=>Object.assign(new Error('세션이 변경되었습니다.'),{name:'AbortError'});
   function createClient(supabase,fetchImpl=globalThis.fetch.bind(globalThis)){
-    let profile=null,generation=0,restoreSequence=0;
+    let profile=null,generation=0,scopeGeneration=0,restoreSequence=0;
     const listeners=new Set(),controllers=new Set();
     try{localStorage.removeItem('bf_user_session');localStorage.removeItem('bf_attendance');}catch{}
     function emit(next){
@@ -38,17 +38,17 @@
     async function apiFetch(path,options={}){
       if(typeof path!=='string'||!/^\/api\/[a-z0-9-]+(?:\?|$)/i.test(path)||path.includes('\\'))throw new Error('동일 출처 API만 사용할 수 있습니다.');
       if(!profile)throw new Error('로그인이 필요합니다.');
-      const stamp=generation,controller=new AbortController();controllers.add(controller);
+      const stamp=generation,scope=scopeGeneration,controller=new AbortController();controllers.add(controller);
       const onAbort=()=>controller.abort();
       if(options.signal){if(options.signal.aborted)controller.abort();else options.signal.addEventListener('abort',onAbort,{once:true});}
       try{
         let session=(await supabase.auth.getSession()).data?.session;
         for(let attempt=0;attempt<2;attempt++){
-          if(stamp!==generation||controller.signal.aborted)throw invalidated();
+          if(stamp!==generation||scope!==scopeGeneration||controller.signal.aborted)throw invalidated();
           if(!session?.access_token){await logout();throw new Error('로그인이 필요합니다.');}
           const headers=new Headers(options.headers);headers.set('Authorization','Bearer '+session.access_token);
           const response=await fetchImpl(path,{...options,headers,signal:controller.signal,cache:'no-store'});
-          if(stamp!==generation||controller.signal.aborted)throw invalidated();
+          if(stamp!==generation||scope!==scopeGeneration||controller.signal.aborted)throw invalidated();
           if(response.status!==401)return response;
           if(attempt===0){const result=await supabase.auth.refreshSession();session=result.error?null:result.data?.session;}
           else{await logout();return response;}
@@ -82,11 +82,14 @@
         const url=new URL(typeof input==='string'?input:input.url);
         const business=url.pathname.startsWith('/rest/')||url.pathname.startsWith('/storage/');
         if(business&&!profile&&!url.pathname.endsWith('/rpc/current_profile'))throw invalidated();
-        const stamp=generation;
+        if(business&&globalThis.BF?.access)globalThis.BF.access.guardRequest(profile,url.pathname,options);
+        const stamp=generation,scope=scopeGeneration;
         const response=await fetchImpl(input,options);
         if(business&&stamp!==generation)throw invalidated();
+        if(business&&!url.pathname.endsWith('/rpc/current_profile')&&scope!==scopeGeneration)throw invalidated();
         return response;
       },
+      invalidateScope(){scopeGeneration++;for(const controller of controllers)controller.abort();},
       dispose(){subscription.data?.subscription?.unsubscribe();listeners.clear();for(const c of controllers)c.abort();}
     };
   }
