@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 아름다운재단 2026 공익단체 인큐베이팅 지원사업 관리시스템 — 청년노동자인권센터용.
 총 사업비 7천만원 예산 집행 관리, 일정, 갤러리, 게시판, 뉴스레터, 학교관리 통합 웹앱.
-**단일 사용자** (대표 1인, 직원 없음). 아름다운재단이 대시보드에 직접 접속하여 집행 현황 확인.
+현재 운영은 대표 1인이 담당합니다. 시스템은 관리자·직원·열람자·참여자 네 역할과 사업 배정을 지원하며, 재단 담당자는 요약 조회 역할을 사용합니다.
 
 ## Tech Stack
 
@@ -18,13 +18,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Running the Application
 
-No build step. Serve static files:
+No frontend build step. Static rendering only (login/API require `vercel dev` with isolated environment):
 
 ```bash
 python -m http.server 8000
 ```
 
-Open `http://localhost:8000`. No package.json, no npm install, no linter, no test runner.
+Open `http://localhost:8000`. Same-origin `/api/auth` must run for login. No automatic production API fallback. Security tests use Python unittest, Node test, pgTAP and Playwright; see `docs/security/auth-rollout.md`.
 
 `api/` Python functions are **not** served by `http.server` — they only run on Vercel (`vercel dev` or a preview deployment). Required env vars (set in Vercel project settings):
 
@@ -32,23 +32,19 @@ Open `http://localhost:8000`. No package.json, no npm install, no linter, no tes
 |-----|---------|
 | `ANTHROPIC_API_KEY` | `api/rewrite.py` |
 | `NEIS_API_KEY` | `api/neis.py` |
-| `VITE_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | `api/supabase-admin.py` |
+| `VITE_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Auth/account and protected business APIs; server only |
+| `AUTH_RATE_LIMIT_SECRET` | Independent 32+ character login HMAC secret; server only |
+| `ALLOWED_ORIGINS` | Explicit allowed origins; tokens/roles still verified |
 
 ## Database Setup
 
-Execute in Supabase SQL Editor in order:
-1. `supabase-schema-safe.sql` — All tables, indexes, RLS, sample data
-2. `supabase-migration-auth.sql` — Users RLS + 로컬 개발용 초기 관리자 (배포 전 변경 필수)
-
-Additional migrations (apply in order): `supabase-migration-{rls-improved,gallery-category,gallery-rls-fix,password-hash,recipients,features,rls,schools,projects,execution-project-id,admin-sql,newsletters,payee-rules}.sql`
-
-Note: migrations before the bf-schema switch (commit 014b8bb) target `public.`; `newsletters` onward target `bf.` directly.
+The canonical **running schema is `bf`**. Inspect actual structure/ownership before applying `supabase/migrations/20261007000{1,2,3,4}_*.sql`. Follow `docs/security/auth-rollout.md`: backups, Auth links, project assignments, policy and app transition, private file migration, role verification. Do not replay historical `public` migrations, sample administrator SQL or `exec_sql` into production. Legacy public replicas require a reviewed ownership allowlist. Local fixture commands never use production credentials.
 
 ## Architecture
 
 ### Single-file SPA
 
-The entire app lives in `index.html` (~16,000 lines). **Only `index.html` is the live app.** Root also contains older standalone prototypes — `index-simple.html`, `index-supabase.html`, `budget-management-advanced.html` — and superseded schema files (`supabase-schema.sql`, `database-schema.sql`). Do NOT edit these; the canonical schema is `supabase-schema-safe.sql`.
+The entire app lives in `index.html` (~16,000 lines). **Only `index.html` is the live app.** Root also contains older standalone prototypes — `index-simple.html`, `index-supabase.html`, `budget-management-advanced.html` — and superseded schema files (`supabase-schema.sql`, `database-schema.sql`). Do NOT edit these; the operational schema is `bf`; historical root schema files are references, not deployment instructions.
 
 Top to bottom, `index.html` is:
 
@@ -151,7 +147,7 @@ Local-only workspace, independent of `index.html`. Source docs in `data/` (git-i
 | `api/rewrite.py` | `POST /api/rewrite` | AI newsletter rewrite (Claude API) | 15s |
 | `api/supabase-admin.py` | `POST /api/supabase-admin` | Admin SQL operations (bf schema) via service role — whitelisted in `ALLOWED_OPERATIONS` | 15s |
 
-HWPX templates in `api/hwpxskill_templates/{base,gonmun,report,minutes,proposal}/`; HWPX build/validation helpers in `api/hwpxskill_scripts/`. Python deps are in `requirements.txt` (`lxml`) — used by the serverless functions only, not the static frontend.
+HWPX templates in `api/hwpxskill_templates/{base,gonmun,report,minutes,proposal}/`; HWPX build/validation helpers in `api/_hwpxskill_scripts/`. Python deps are in `requirements.txt` (`lxml`) — used by the serverless functions only, not the static frontend.
 
 **Important:** `hwpx.py` generates new HWPX from scratch (tab-separated text paragraphs). It does NOT support filling existing template forms with merged cells/checkboxes — that is `hwpx-fill.py`.
 
@@ -311,3 +307,9 @@ Key routing rules:
 - Architecture review → invoke plan-eng-review
 - Save progress, checkpoint, resume → invoke checkpoint
 - Code quality, health check → invoke health
+
+## Authentication and private files
+
+`assets/js/auth-client.js` manages verified Supabase Auth sessions. `AuthGate` mounts business UI only after server identity and active profile validation; localStorage business-user JSON is never an identity source. `access.js` provides UI/query guards, while RLS/API enforce access independently. `private-files.js` stores metadata before private uploads, supports retry and authenticated blob previews, and disposes previews on logout/project changes. Service worker caches only named static assets.
+
+Vercel exposes seven HTTP routes: auth, admin-users, hwpx, hwpx-fill, rewrite, neis, supabase-admin. `_auth.py`, `_account.py`, `_supabase.py`, and `_hwpxskill_scripts/` are helpers, excluded from route detection through underscore names. HWPX templates and helper resources must remain in the function package. `.vercelignore` excludes credentials, local virtual environments and test scratch. Run local tests and verify imports/authorization on an isolated preview before production approval. Never print service keys, session tokens or document contents. Previously committed NEIS fallback keys require rotation before use.

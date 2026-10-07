@@ -1,0 +1,12 @@
+# Local credentials, virtual environments and test scratch are never deployed.
+.worktrees/**
+.superpowers/**
+.env*
+**/.env*
+**/__pycache__/**
+**/*.pyc
+content/.venv/**
+tests/**
+.bkit/**
+.claude/**
+.git/**

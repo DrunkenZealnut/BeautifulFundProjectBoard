@@ -56,3 +56,52 @@ Auth 생성 후 업무 사용자 연결에 실패하면 새로 만든 Auth 계�
 공개 사진 승인은 plan 단계의 `--approved-assets 승인목록.json`으로 명시한다. JSON 배열의 항목은 `gallery_id`, `reference_column`(image_path 또는 thumbnail_path), `sha256`, `approved_by`를 포함한다. 실제 공개 플래그가 켜진 일반 사진과 활성 관리자만 인정한다. 영수증·집행 연결 사진·직인·미귀속 자료는 공개할 수 없다. 승인 후 사진 바이트나 귀속이 바뀌면 전환을 차단한다. 기존 뉴스레터의 공개 URL은 승인 사진으로 교체하는 별도 검토가 필요하며, 참조가 남은 원본은 삭제하지 않는다.
 
 로컬 실제 Storage 검증: `python3 tests/security/local_storage_smoke.py`는 56321의 분리된 가상 DB에만 쓰며 복사·익명 거부·직원 다운로드·해시 일치·정리·재개를 확인하고 생성 자료를 제거한다. 운영 환경에서는 이 명령을 사용하지 않는다.
+
+## 운영 적용 순서와 완료 기준
+
+운영 DB·Storage·Vercel에는 이 작업에서 변경을 적용하지 않았다. 담당 운영자가 아래 목록과 백업을 확인하고 유지보수 시간을 정한 뒤 실행한다. 기존 root SQL은 `public`용 이력이 섞여 있으므로 일괄 재실행하지 않는다.
+
+1. `security_inventory.py` 결과의 bf 열·댓글 구조·모든 공개 복제 후보·함수 권한·버킷을 대조한다. 다른 앱 소유를 확인한다. DB와 파일을 복구 가능한 별도 위치에 백업한다.
+2. 아래 로컬 검증을 통과시킨다. 운영 자격증명을 가상 테스트 환경에 넣지 않는다.
+3. `202610070001_auth_prepare.sql`을 적용하고 기존 업무 UUID를 유지해 계정을 Auth에 연결한다. 관리자 실제 로그인과 활성 프로필 조회를 새 API 환경에서 확인한다. `account_operations`의 복구 필요 건을 처리한다.
+4. 직원·열람자·참여자의 `project_members` 배정을 검토한다. NULL project_id는 실제 자료를 확인하여 배정하며 추정하지 않는다. 파일 이관 목록과 공개 사진의 해시·승인자를 검토한다. 공유된 재정 증빙은 공개 사진으로 승인하지 않는다.
+5. 유지보수 구간에 승인한 public 복제 목록을 같은 SQL 세션에 설정하고 `202610070002_access_enforce.sql`, `202610070003_storage_protect.sql`, `202610070004_admin_inspect.sql` 순서로 적용한다. 새 앱과 보호된 API를 함께 배포한다. 로컬 CLI에서는 과거 번호 migration 적용에 `--include-all`을 사용한다. 운영은 실제 migration 이력과 대조하여 중복 적용을 피한다.
+6. 비공개 파일의 plan → copy → switch → cleanup을 진행한다. 각 단계의 blocked 항목은 보류한다. 이전 뉴스레터와 외부 공개 자료의 링크를 승인 사진으로 바꾸고, 참조가 남은 원본은 삭제하지 않는다. 일반 다운로드는 인증된 요청을 사용하며 공개 URL 또는 장기간 서명 URL로 우회하지 않는다.
+7. 배정 사업과 타 사업, 익명·관리자·직원·열람자·참여자·비활성 계정의 DB/API/Storage를 검증한다. 새 배포에서 인증되지 않은 API가 401, 권한 없는 역할이 403인지 확인한다. 서비스 키는 브라우저 소스·네트워크에 없어야 한다. 미실행 항목이 있으면 운영 전환 완료로 판정하지 않는다.
+8. 모든 운영 계정의 실제 로그인과 기존 업무 UUID 연결을 확인한 후에만 연결된 계정의 옛 `password_hash`를 비운다. 실패 계정의 해시는 유지하고 계정 복구를 먼저 한다. 일괄 삭제 SQL을 추정해서 실행하지 않는다.
+
+장애 시 유지보수 상태를 유지하고 관리자 Auth 연결·새 배포·이관 manifest를 복구한다. 공개 정책 복원 또는 공용 기본 관리자 생성으로 복구하지 않는다. 복사 검증 실패 시 원본과 참조를 유지한다.
+
+## 권한 검증 도구
+
+`python3 scripts/verify_access.py --url https://대상.supabase.co --api-url https://격리된미리보기.example --own 배정사업UUID --foreign 타사업UUID --evidence-bucket execution-evidence --evidence-path 사업UUID/자료UUID/파일명`은 기본적으로 읽기 요청만 한다. 키와 각 역할의 유효한 access token을 숨김 입력한다. 계정 비밀번호와 키를 명령줄에 넣지 않는다. 실제 로그인으로 받은 토큰을 사용한다. 만료 토큰의 거부만으로 전체 계정 권한이 검증됐다고 판단하지 않는다.
+
+선택적으로 `--session-file /보호된경로/sessions.json`에 0600 권한의 JSON 객체를 전달할 수 있다. 키는 anonymous/admin/staff/viewer/participant/inactive이며 값은 `access_token`, `api_key`다. 이 파일과 파일 이관 manifest는 배포·저장소·스크린샷에 포함하지 않는다. 결과에는 검사명과 pass/fail/not_run만 나온다. 200 응답의 민감 행·열도 실패로 판정한다. 배정 사업/타 사업에는 비교 가능한 가상 또는 승인된 기존 집행이 있어야 한다.
+
+브라우저와 잔여 public 복제 소유 검사는 HTTP 도구가 자동 증명하지 않는다. CLI는 해당 검사를 `not_run`으로 유지한다. 별도 검증 기록과 함께 최종 적용 체크리스트를 완성한다. `--local-write-checks`는 정확히 `http://127.0.0.1:56321`에서만 별도 가상 pgTAP 검사를 실행하며 원격 호스트에서는 요청 전에 거부한다.
+
+## 배포 패키지와 환경 점검
+
+`vercel.json`에 auth/admin-users를 포함한 7개 함수가 지정되어 있다. 공통 `_auth.py`, `_account.py`, `_supabase.py`와 `_hwpxskill_scripts/`는 HTTP 함수로 노출하지 않고 패키지 의존 파일로 포함한다. 기존 HWPX 템플릿 세 디렉터리와 도구의 파일 경로를 유지한다. Python 런타임과 파일 포함 규칙은 [Vercel Python 문서](https://vercel.com/docs/functions/runtimes/python)를 기준으로 실제 preview 산출물을 확인한다. 로컬 테스트의 파일 존재/handler import 검사는 배포 성공을 대신하지 않는다.
+
+`.vercelignore`는 `.env*`, 테스트·scratch, 로컬 venv를 제외한다. 업로드할 작업 경로에 별도 비밀 manifest나 운영 데이터가 없는지 확인한다. `VITE_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_RATE_LIMIT_SECRET`, `ALLOWED_ORIGINS`를 서버 환경에 설정한다. AI 재작성에는 `ANTHROPIC_API_KEY`, NEIS에는 `NEIS_API_KEY`가 필요하다. 과거 저장소에 포함된 NEIS 기본 키는 폐기·교체한 뒤 사용한다. 프런트엔드의 공개 키는 서비스 키와 구분한다.
+
+`python -m http.server`는 정적 화면만 제공한다. 인증 API까지 확인하려면 격리된 환경의 `vercel dev` 또는 preview를 사용한다. localhost에서 운영 API로 자동 연결하지 않는다. 현재 작업 폴더는 Vercel 프로젝트 설정이 없어 `vercel build --non-interactive`가 project_settings_required로 중단됐다. 프로젝트 연결·운영 환경 다운로드·배포는 실행하지 않았다. **실제 preview import/환경/인증 검사는 미실행**이다.
+
+## 로컬 검증 명령
+
+```bash
+python3 -m unittest discover -s tests/security -p 'test_*.py' -v
+node --test tests/security/*.test.cjs
+python3 scripts/security_db.py test
+python3 tests/security/local_storage_smoke.py
+python3 scripts/prepare_browser_assets.py
+content/.venv/bin/python -m unittest discover -s tests/browser -p test_auth.py -v
+python3 scripts/check_manual.py --selftest
+python3 scripts/check_manual.py
+content/.venv/bin/python content/tools/promo.py selftest
+```
+
+브라우저 검사는 가상 데이터와 localhost로 제한하고 데스크톱·휴대폰을 확인한다. 호스트 Python에 lxml이 없으면 HWPX 생성 검사는 lxml이 설치된 별도 가상 환경을 사용한다. 운영 성공으로 확대 해석하지 않는다. 인증 갱신·현재 역할 확인은 고정 24시간 localStorage 로그인과 다르며, 계정 비활성화가 이미 내려받은 파일을 회수하지는 못한다.
+
+2단계 재정 원천·승인 원자성·정산 대사와 3단계 문서/홍보 출력물 품질 개선은 별도 작업이다. 이번 1단계로 전체 감사 지적이 모두 해결됐다고 주장하지 않는다.

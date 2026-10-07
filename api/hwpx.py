@@ -26,7 +26,7 @@ except ImportError:
     from _auth import authenticate, require_role, AuthError, SupabaseServer, read_json, send_json, cors_headers
 
 # Add hwpxskill scripts to path
-SCRIPTS_DIR = Path(__file__).parent / 'hwpxskill_scripts'
+SCRIPTS_DIR = Path(__file__).parent / '_hwpxskill_scripts'
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 # Template directory
