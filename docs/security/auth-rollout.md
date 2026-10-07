@@ -46,3 +46,13 @@ Auth 생성 후 업무 사용자 연결에 실패하면 새로 만든 Auth 계�
 일정·게시물·갤러리·학교·뉴스레터의 과거 project_id는 임의로 채우지 않았다. 배정 작업 전에는 관리자만 미귀속 자료를 확인한다. 학교의 담당교사 연락처·메모는 열람자 원본 조회에 포함되지 않으며 학교 디렉터리는 학교의 공개 정보만 제공한다. 뉴스레터 초안은 관리자·직원만 조회한다.
 
 옛 public 복제 테이블은 `security_inventory.py`의 후보와 실제 소유를 대조한 뒤, 같은 SQL 세션에서 `SET bf.security_legacy_tables='["public.users", "public.budget_executions"]';`처럼 검토한 목록을 설정하고 migration을 실행한다. 이 예시의 목록을 확인 없이 그대로 쓰지 않는다. 목록 밖의 다른 앱 테이블은 수정하지 않는다. 기본 목록은 비어 있으므로 운영 완료 검증에서 잔여 공개 복제가 없는지 반드시 확인한다.
+
+## 증빙 파일 전환
+
+`202610070003_storage_protect.sql`은 혼합된 기존 attachments 버킷을 비공개로 만든다. 기존 키는 사업·자료 소유를 보장하지 않아 전환 전에는 관리자만 등록된 파일을 읽는다. 전환 기간을 공지하고 사업 귀속을 먼저 검토한다. 새 증빙은 `execution-evidence`, 일반 사업 첨부는 `project-files`, 직인은 `organization-private`에 보관한다. 공개 사진은 별도 `newsletter-assets`만 사용한다. 다른 앱 버킷의 정책은 유지한다.
+
+`python3 scripts/migrate_evidence.py --manifest /보호된경로/evidence.json`은 기본적으로 계획만 만든다. 서비스 키는 숨김 입력 또는 서버 환경으로 받는다. manifest는 0600으로 저장되며 서버 URL, 원본·대상 경로, 레코드 ID, 바이트·해시와 상태를 담는다. 계획을 확인한 뒤 같은 명령의 첫 인자로 `copy`, `switch`, `cleanup`을 차례로 지정한다. 각 단계는 중단 후 반복할 수 있다. 검증된 복사본과 현재 원본의 해시가 일치해야 참조를 변경하고, 다른 자료나 뉴스레터 스냅샷이 원본을 참조하면 삭제하지 않는다. `blocked` 또는 `reason`이 남은 항목은 검토 대상으로 취급한다.
+
+공개 사진 승인은 plan 단계의 `--approved-assets 승인목록.json`으로 명시한다. JSON 배열의 항목은 `gallery_id`, `reference_column`(image_path 또는 thumbnail_path), `sha256`, `approved_by`를 포함한다. 실제 공개 플래그가 켜진 일반 사진과 활성 관리자만 인정한다. 영수증·집행 연결 사진·직인·미귀속 자료는 공개할 수 없다. 승인 후 사진 바이트나 귀속이 바뀌면 전환을 차단한다. 기존 뉴스레터의 공개 URL은 승인 사진으로 교체하는 별도 검토가 필요하며, 참조가 남은 원본은 삭제하지 않는다.
+
+로컬 실제 Storage 검증: `python3 tests/security/local_storage_smoke.py`는 56321의 분리된 가상 DB에만 쓰며 복사·익명 거부·직원 다운로드·해시 일치·정리·재개를 확인하고 생성 자료를 제거한다. 운영 환경에서는 이 명령을 사용하지 않는다.

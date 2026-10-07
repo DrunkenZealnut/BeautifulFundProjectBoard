@@ -56,7 +56,7 @@ def main():
             run('start', '-x', EXCLUDE)
             run('db', 'reset', '--local', '--no-seed')
         elif args.action == 'test':
-            run('migration', 'up', '--local')
+            run('migration', 'up', '--local','--include-all')
             run('test', 'db')
         else:
             run('stop')
