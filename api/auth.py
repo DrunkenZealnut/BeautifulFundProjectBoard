@@ -33,7 +33,7 @@ class handler(BaseHTTPRequestHandler):
                     if verified['session']['user']['id']!=principal.auth_user_id: raise AuthError()
                     server.request('PUT','/auth/v1/user',bearer=verified['session']['access_token'],
                                    body={'password':body['newPassword']})
-                    result={'profile':profile(row)}
+                    result={'profile':profile(row),'session':verified['session']}
                 else: raise AuthError(400,'INVALID_INPUT')
             send_json(self,200,result)
         except AuthError as exc:

@@ -2418,7 +2418,12 @@
         </div>
     </div>
 
-    <script type="text/babel">
+    <script src="assets/js/auth-client.js"></script>
+    <script>
+        Babel.registerPreset('bf-runtime', () => ({ presets: [[Babel.availablePresets.react, { runtime: 'classic' }]], overrides: [{ compact: true }] }));
+    </script>
+    <script type="text/babel" data-presets="bf-runtime">
+      (() => {
         const { useState, useEffect, useCallback, useRef, useMemo } = React;
 
         // Supabase 설정
@@ -2426,13 +2431,18 @@
         //    완화 조치: Supabase Dashboard → Authentication → URL Configuration
         //              → Allowed Origins에 실제 배포 도메인만 등록하세요.
         //    자세한 설정 방법: SUPABASE_SETUP.md → 보안 설정 섹션 참고
-        const supabaseUrl = 'https://exnloiyzmdzbhljwwxrs.supabase.co';
-        const supabaseKey = 'sb_publishable_6EjqM_6qP_wFQGD54P2M9Q_eULAJHnJ';
+        const localConfig = ['localhost', '127.0.0.1'].includes(location.hostname) && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(window.BF_LOCAL_CONFIG?.supabaseUrl || '') ? window.BF_LOCAL_CONFIG : null;
+        const supabaseUrl = localConfig?.supabaseUrl || 'https://exnloiyzmdzbhljwwxrs.supabase.co';
+        const supabaseKey = localConfig?.supabaseKey || 'sb_publishable_6EjqM_6qP_wFQGD54P2M9Q_eULAJHnJ';
 
+        let authClient;
         // Supabase 클라이언트 초기화
         const supabase = window.supabase.createClient(supabaseUrl, supabaseKey, {
-            db: { schema: 'bf' }
+            db: { schema: 'bf' },
+            global: { fetch: (input, options) => authClient ? authClient.databaseFetch(input, options) : fetch(input, options) }
         });
+
+        authClient = BF.auth.createClient(supabase);
 
         // ===== 프로젝트 전역 설정 상수 =====
         const CONFIG = {
@@ -3466,14 +3476,14 @@
         };
 
         // Shared serverless API base — same origin in prod, Vercel host when served locally
-        const API_BASE = location.hostname === 'localhost' || location.hostname === '127.0.0.1' ? 'https://beautifulfundboard.vercel.app' : '';
+        const API_BASE = ''; // API 개발은 같은 출처의 vercel dev를 사용한다.
 
         // ────────────────────────────────────────────────────────────
         // HWPX download via server API (/api/hwpx)
         // ────────────────────────────────────────────────────────────
         const downloadHWPX = async (title, sections, filename, template = 'base') => {
             try {
-                const resp = await fetch(API_BASE + '/api/hwpx', {
+                const resp = await authClient.apiFetch(API_BASE + '/api/hwpx', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ title, template, sections })
@@ -3499,7 +3509,7 @@
 
         const downloadHwpxFill = async (template, documents) => {
             try {
-                const resp = await fetch(API_BASE + '/api/hwpx-fill', {
+                const resp = await authClient.apiFetch(API_BASE + '/api/hwpx-fill', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ template, documents })
@@ -4754,48 +4764,11 @@
                 setIsLoading(true);
 
                 try {
-                    // users 테이블에서 username으로 조회 (password_hash는 인증에만 사용)
-                    const { data: users, error } = await supabase
-                        .from('users')
-                        .select('id, username, name, email, role, phone, organization, position, password_hash')
-                        .eq('username', username)
-                        .eq('is_active', true)
-                        .limit(1);
-
-                    if (error) throw error;
-
-                    if (!users || users.length === 0) {
-                        setLoginError('아이디 또는 비밀번호가 올바르지 않습니다.');
-                        setIsLoading(false);
-                        return;
-                    }
-
-                    const user = users[0];
-
-                    // 비밀번호 확인 (SHA-256 해시 비교)
-                    const hashedInput = await hashPassword(password);
-                    if (user.password_hash !== hashedInput) {
-                        setLoginError('아이디 또는 비밀번호가 올바르지 않습니다.');
-                        setIsLoading(false);
-                        return;
-                    }
-
-                    // 로그인 성공 - localStorage에 세션 저장 (password_hash 제외, 만료시간 포함)
-                    const sessionData = {
-                        id: user.id,
-                        username: user.username,
-                        name: user.name,
-                        role: user.role,
-                        email: user.email,
-                        organization: user.organization,
-                        position: user.position,
-                        expiresAt: Date.now() + (24 * 60 * 60 * 1000) // 24시간
-                    };
-                    localStorage.setItem('bf_user_session', JSON.stringify(sessionData));
-                    onLogin(sessionData);
+                    const user = await authClient.login(username, password);
+                    setPassword('');
+                    onLogin?.(user);
                 } catch (err) {
-                    console.error('Login error:', err);
-                    setLoginError('로그인 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.');
+                    setLoginError(err.message || '로그인 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.');
                 } finally {
                     setIsLoading(false);
                 }
@@ -4851,21 +4824,23 @@
         }
 
         function ProjectManagementSystem() {
-            // 인증 상태
-            const [currentUser, setCurrentUser] = useState(() => {
-                try {
-                    const saved = localStorage.getItem('bf_user_session');
-                    if (!saved) return null;
-                    const session = JSON.parse(saved);
-                    // 세션 만료 확인
-                    if (!session.expiresAt || Date.now() > session.expiresAt) {
-                        localStorage.removeItem('bf_user_session');
-                        return null;
-                    }
-                    return session;
-                } catch { return null; }
-            });
+            const [user, setUser] = useState(null);
+            const [ready, setReady] = useState(false);
+            useEffect(() => {
+                let live = true;
+                const unsubscribe = authClient.subscribe(profile => { if (live) setUser(profile); });
+                authClient.restore().finally(() => { if (live) setReady(true); });
+                const revalidate = () => { if (document.visibilityState === 'visible') authClient.restore(); };
+                window.addEventListener('focus', revalidate);
+                document.addEventListener('visibilitychange', revalidate);
+                return () => { live = false; unsubscribe(); window.removeEventListener('focus', revalidate); document.removeEventListener('visibilitychange', revalidate); };
+            }, []);
+            if (!ready) return <div className="loading" role="status">로그인 상태를 확인하고 있습니다...</div>;
+            if (!user) return <LoginPage />;
+            return <AuthenticatedProjectManagementSystem key={user.id + ':' + user.role} currentUser={user} />;
+        }
 
+        function AuthenticatedProjectManagementSystem({ currentUser }) {
             const [currentPage, setCurrentPage] = useState("dashboard");
             const [loading, setLoading] = useState(true);
             const [error, setError] = useState(null);
@@ -5091,7 +5066,7 @@
             const handleRewriteBoard = async (boardId, originalText) => {
                 setRewritingBoardId(boardId);
                 try {
-                    const resp = await fetch(API_BASE + '/api/rewrite', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    const resp = await authClient.apiFetch(API_BASE + '/api/rewrite', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ text: (originalText || '').replace(/<[^>]*>/g, '') }) });
                     if (!resp.ok) { const e = await resp.json().catch(() => ({})); alert(e.error || `AI 재가공 실패 (${resp.status})`); return; }
                     const d = await resp.json();
@@ -5594,7 +5569,7 @@
             const [execCalMonth, setExecCalMonth] = useState(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; });
             const [execCalSelectedDate, setExecCalSelectedDate] = useState(null);
             const [dismissedAlerts, setDismissedAlerts] = useState(() => { try { return JSON.parse(sessionStorage.getItem('bf_dismissed_alerts') || '[]'); } catch { return []; } });
-            const [attendanceData, setAttendanceData] = useState(() => { try { return JSON.parse(localStorage.getItem('bf_attendance') || '{}'); } catch { return {}; } });
+            const [attendanceData, setAttendanceData] = useState({});
             const [profileModal, setProfileModal] = useState(false);
             const [profileForm, setProfileForm] = useState({ name: '', email: '', phone: '', currentPassword: '', newPassword: '', confirmPassword: '' });
             const [profileMsg, setProfileMsg] = useState('');
@@ -6210,13 +6185,6 @@
                 setProfileForm({ name: currentUser?.name || '', email: currentUser?.email || '', phone: currentUser?.phone || '', currentPassword: '', newPassword: '', confirmPassword: '' });
                 setProfileMsg('');
                 setProfileModal(true);
-                // 세션의 전화번호는 없거나 오래됐을 수 있다 — DB 값으로 바꾸되 그새 직접 고쳤으면 그대로 둔다.
-                // 못 읽었고 고치지도 않았으면 저장 때 전화번호를 건드리지 않는다
-                supabase.from('users').select('phone').eq('id', currentUser?.id).single()
-                    .then(({ data, error }) => {
-                        if (data) setProfileForm(p => ({ ...p, phone: p.phoneEdited ? p.phone : (data.phone || ''), phoneLoaded: true }));
-                        else if (error) console.warn('전화번호 조회 실패 — 저장 때 전화번호를 건드리지 않음:', error);
-                    });
             };
             const getPasswordStrength = (pw) => {
                 if (!pw) return null;
@@ -6233,28 +6201,18 @@
             const saveProfile = async () => {
                 setProfileMsg('');
                 if (profileForm.newPassword && profileForm.newPassword !== profileForm.confirmPassword) { setProfileMsg('새 비밀번호가 일치하지 않습니다.'); return; }
-                if (profileForm.newPassword && profileForm.newPassword.length < 4) { setProfileMsg('비밀번호는 4자 이상이어야 합니다.'); return; }
+                if (profileForm.newPassword && profileForm.newPassword.length < 8) { setProfileMsg('비밀번호는 8자 이상이어야 합니다.'); return; }
+                let profileSaved = false;
                 try {
-                    // 비밀번호 변경 시 현재 비밀번호 검증
-                    if (profileForm.newPassword) {
-                        if (!profileForm.currentPassword) { setProfileMsg('현재 비밀번호를 입력해주세요.'); return; }
-                        const hashedCurrent = await hashPassword(profileForm.currentPassword);
-                        const { data: userRow } = await supabase.from('users').select('password_hash').eq('id', currentUser.id).single();
-                        if (userRow?.password_hash !== hashedCurrent) { setProfileMsg('현재 비밀번호가 일치하지 않습니다.'); return; }
-                    }
-                    const updates = { name: profileForm.name, email: profileForm.email };
-                    if (profileForm.phoneLoaded || profileForm.phoneEdited) updates.phone = profileForm.phone; // 못 읽은 전화번호를 빈 값으로 덮지 않음
-                    if (profileForm.newPassword) updates.password_hash = await hashPassword(profileForm.newPassword);
-                    const { error } = await supabase.from('users').update(updates).eq('id', currentUser.id);
-                    if (error) throw error;
-                    // 실제로 저장한 칸만 화면·세션에 반영한다. 세션은 로그인 때 만든 평면 객체(LoginPage의 sessionData)
-                    const { password_hash, ...saved } = updates;
-                    setCurrentUser(prev => ({ ...prev, ...saved }));
-                    const session = JSON.parse(localStorage.getItem('bf_user_session'));
-                    if (session) localStorage.setItem('bf_user_session', JSON.stringify({ ...session, ...saved }));
+                    if (profileForm.newPassword && !profileForm.currentPassword) { setProfileMsg('현재 비밀번호를 입력해주세요.'); return; }
+                    const fields = { name: profileForm.name, phone: profileForm.phone };
+                    await authClient.updateProfile(fields);
+                    profileSaved = true;
+                    if (profileForm.newPassword) await authClient.changePassword(profileForm.currentPassword, profileForm.newPassword);
+                    setProfileForm(p => ({ ...p, currentPassword: '', newPassword: '', confirmPassword: '' }));
                     setProfileMsg('저장되었습니다!');
                     logActivity('프로필 수정', 'user', currentUser.id, profileForm.name);
-                } catch (err) { setProfileMsg('저장 실패: ' + err.message); }
+                } catch (err) { setProfileMsg((profileSaved ? '일반 정보는 저장되었습니다. 비밀번호 변경 실패: ' : '저장 실패: ') + err.message); }
             };
 
             // ── F-04: 활동 로그 ──────────────────────────────
@@ -6286,7 +6244,7 @@
             const setAttendance = (scheduleId, name, status) => {
                 const updated = { ...attendanceData, [scheduleId]: { ...attendanceData[scheduleId], [name]: status } };
                 setAttendanceData(updated);
-                localStorage.setItem('bf_attendance', JSON.stringify(updated));
+
                 // F-07: Supabase 영속 저장
                 supabase.from('system_settings').upsert({ setting_key: 'attendance_data', setting_value: JSON.stringify(updated) }, { onConflict: 'setting_key' }).then(({ error }) => { if (error) console.error('출석 저장 실패:', error); });
             };
@@ -6299,7 +6257,7 @@
                                 const parsed = JSON.parse(row.setting_value);
                                 setAttendanceData(prev => {
                                     const merged = { ...parsed, ...prev };
-                                    localStorage.setItem('bf_attendance', JSON.stringify(merged));
+
                                     return merged;
                                 });
                             } catch {}
@@ -12342,11 +12300,7 @@
             };
 
             // 로그아웃
-            const handleLogout = () => {
-                localStorage.removeItem('bf_user_session');
-                setCurrentUser(null);
-                setCurrentPage('dashboard');
-            };
+            const handleLogout = () => authClient.logout().catch(() => {});
 
             // 관리자 페이지 상태
             const [adminUsers, setAdminUsers] = useState([]);
@@ -15438,11 +15392,6 @@
                 }
             };
 
-            // 로그인 안 된 경우 로그인 페이지 표시
-            if (!currentUser) {
-                return <LoginPage onLogin={setCurrentUser} />;
-            }
-
             return (
                 <div>
                     {/* Header */}
@@ -15514,7 +15463,7 @@
                                     </div>
                                     <div className="schedule-form-group">
                                         <label>이메일</label>
-                                        <input type="email" value={profileForm.email} onChange={e => setProfileForm(p => ({ ...p, email: e.target.value }))} />
+                                        <input type="email" value={profileForm.email} readOnly title="이메일 변경은 관리자에게 요청해주세요" />
                                     </div>
                                     <div className="schedule-form-group">
                                         <label>전화번호</label>
@@ -15992,6 +15941,7 @@
         // 앱 렌더링
         const root = ReactDOM.createRoot(document.getElementById('root'));
         root.render(<ProjectManagementSystem />);
+      })();
     </script>
     <script>
         if ('serviceWorker' in navigator) navigator.serviceWorker.register('/service-worker.js').catch(function(){});

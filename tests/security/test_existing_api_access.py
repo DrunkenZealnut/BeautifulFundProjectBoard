@@ -41,6 +41,18 @@ def invoke(module,body=None,token=None,method='POST',server=None):
 
 
 class ExistingApiTests(unittest.TestCase):
+    def test_password_change_returns_reauthenticated_session_for_client(self):
+        import os
+        server=AuthTransport();original=server.request
+        def request(method,path,**kwargs):
+            if method=='PUT' and path=='/auth/v1/user':return {'id':server.row['auth_user_id']}
+            return original(method,path,**kwargs)
+        server.request=request
+        with patch.dict(os.environ,AUTH_RATE_LIMIT_SECRET='local-test-secret-32-characters-only'):
+            status,body,headers=invoke(load_api('auth'),{'action':'password','currentPassword':'current-test-87','newPassword':'new-test-password-87'},'test-token',server=server)
+        self.assertEqual(status,200)
+        self.assertEqual(json.loads(body)['session']['access_token'],'test-token')
+
     @classmethod
     def setUpClass(cls):
         cls.modules={name:load_api(name) for name in ['hwpx','hwpx-fill','rewrite','neis','supabase-admin']}

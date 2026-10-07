@@ -1,6 +1,7 @@
-const CACHE_NAME = 'bf-project-v1';
+const CACHE_NAME = 'bf-project-auth-v2';
 const ASSETS = [
   '/index.html',
+  '/assets/js/auth-client.js',
   'https://unpkg.com/react@18/umd/react.development.js',
   'https://unpkg.com/react-dom@18/umd/react-dom.development.js',
   'https://unpkg.com/@babel/standalone/babel.min.js',
@@ -17,6 +18,10 @@ self.addEventListener('activate', e => {
 });
 
 self.addEventListener('fetch', e => {
-  if (e.request.url.includes('supabase') || e.request.url.includes('googleapis') || e.request.url.includes('accounts.google')) return;
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || e.request.headers.has('Authorization') || url.pathname.startsWith('/api/')) return;
+  // Only the explicitly listed static app shell can enter the offline cache.
+  const relative = url.origin === self.location.origin ? url.pathname : e.request.url;
+  if (!ASSETS.includes(relative)) return;
   e.respondWith(fetch(e.request).then(r => { if (r.ok) { const c = r.clone(); caches.open(CACHE_NAME).then(cache => cache.put(e.request, c)); } return r; }).catch(() => caches.match(e.request)));
 });
