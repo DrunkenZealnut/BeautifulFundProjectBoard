@@ -36,3 +36,21 @@ test('private image URLs are revoked on disposal and pending images cannot survi
  const client=createClient(sdk,'https://local.example');const pending=client.preview({bucket_id:'project-files',file_path:PID+'/id/photo.png'});
  client.dispose();release({data:new Blob(['virtual'])});await assert.rejects(pending,{name:'AbortError'});
 });
+test('retry rejects different bytes even when filename and size match and no object exists',async()=>{
+ const {sdk,state}=transport();state.fail=true;const client=createClient(sdk,'https://local.example');
+ const file=new Blob(['virtual']);file.name='photo.png';let pending;
+ try{await client.upload('documents',{execution_id:'execution'},file,PID);}catch(e){pending=e.record;}
+ assert.ok(pending);state.fail=false;const before=state.calls.length;
+ const wrong=new Blob(['changed']);wrong.name='photo.png';
+ await assert.rejects(client.retry(pending,wrong),/동일|같은/);assert.equal(state.calls.length,before);
+ await client.retry(pending,file);assert.equal(state.calls.length,before+1);
+});
+test('new gallery primary image is registered under gallery ID before private upload',async()=>{
+ const {sdk,state}=transport();let saved;
+ sdk.from=table=>({update:row=>{assert.equal(table,'galleries');state.calls.push('gallery-metadata');saved=row;return{eq:(key,id)=>({select:()=>({single:async()=>({data:{...row,id,project_id:PID}})})})};}});
+ const client=createClient(sdk,'https://local.example');const file=new Blob(['photo'],{type:'image/png'});file.name='new.png';
+ const gid='50000000-0000-0000-0000-000000000001';
+ await client.uploadGalleryImage({id:gid,project_id:PID},file);
+ assert.equal(saved.image_path,PID+'/'+gid+'/new.png');assert.equal(saved.bucket_id,'project-files');
+ assert.equal(state.calls[0],'gallery-metadata');assert.deepEqual(state.calls[1],['upload','project-files',saved.image_path]);
+});

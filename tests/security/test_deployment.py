@@ -22,3 +22,9 @@ class DeploymentTests(unittest.TestCase):
         self.assertTrue((ROOT/'api/hwpxskill_templates/base/Contents/header.xml').is_file())
         self.assertTrue((ROOT/'api/hwpxfill_templates/salary').is_dir())
         self.assertIn('_hwpxskill_scripts',(ROOT/'api/hwpx.py').read_text())
+
+    def test_known_private_data_paths_are_excluded_from_cli_upload(self):
+        from fnmatch import fnmatchcase
+        patterns=[s.strip() for s in (ROOT/'.vercelignore').read_text().splitlines() if s.strip() and not s.startswith('#')]
+        for path in ('account/virtual.xlsx','data/virtual.pdf','content/out/example/report.html','content/brand/photos/virtual.jpg','content/kb/_raw/virtual.json','content/templates/visual/_samples/virtual.pdf'):
+            self.assertTrue(any(fnmatchcase(path,p) for p in patterns),path)

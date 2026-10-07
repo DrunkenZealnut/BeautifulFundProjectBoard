@@ -8929,6 +8929,11 @@
 
                         if (galleryAttachments.length > 0 && inserted?.id) {
                             await uploadAttachments(galleryAttachments, 'gallery', inserted.id);
+                            const primary = galleryAttachments.find(file => file.type?.startsWith('image/'));
+                            if (primary) {
+                                try { await fileClient.uploadGalleryImage(inserted, primary); }
+                                catch (err) { if (err.record) setPendingUploads(rows => [...rows.filter(row => row.id !== err.record.id), { ...err.record, table: 'galleries' }]); throw err; }
+                            }
 
                         }
 
@@ -12091,6 +12096,9 @@
 
             // 관리자 페이지 상태
             const [adminUsers, setAdminUsers] = useState([]);
+            const [membershipUser, setMembershipUser] = useState(null);
+            const [membershipProjects, setMembershipProjects] = useState([]);
+            const [membershipLoading, setMembershipLoading] = useState(false);
             const [adminLoading, setAdminLoading] = useState(false);
             const [adminError, setAdminError] = useState('');
             const [adminSuccess, setAdminSuccess] = useState('');
@@ -12486,6 +12494,25 @@
                 if (!response.ok) throw new Error(result.error?.message || '사용자 작업을 처리하지 못했습니다.');
                 return result.profile;
             };
+            const openMembership = async user => {
+                if (!requirePermission('users.manage')) return;
+                setAdminError(''); setAdminSuccess(''); setMembershipLoading(true);
+                setMembershipUser(user); setMembershipProjects([]);
+                try {
+                    const rows = await checked(supabase.from('project_members').select('project_id').eq('user_id', user.id));
+                    setMembershipProjects((rows || []).map(row => row.project_id));
+                } catch (err) { setAdminError(err.message); setMembershipUser(null); }
+                finally { setMembershipLoading(false); }
+            };
+            const saveMembership = async () => {
+                if (!membershipUser || membershipLoading || !requirePermission('users.manage')) return;
+                setMembershipLoading(true); setAdminError(''); setAdminSuccess('');
+                try {
+                    await adminUserAction('projects', { id: membershipUser.id, project_ids: membershipProjects });
+                    setAdminSuccess('사업 배정을 저장했습니다.'); setMembershipUser(null);
+                } catch (err) { setAdminError(err.message); }
+                finally { setMembershipLoading(false); }
+            };
             const handleAddUser = async e => {
                 e.preventDefault();
                 if (!requirePermission('users.manage')) return;
@@ -12493,8 +12520,9 @@
                 try {
                     const fields = { ...userForm };
                     if (!fields.email) throw new Error('계정 연결에 사용할 이메일을 입력해주세요.');
-                    await adminUserAction('create', fields);
-                    setAdminSuccess(`'${userForm.name}' 사용자가 추가되었습니다.`);
+                    const created = await adminUserAction('create', fields);
+                    if (created.role !== 'admin') { setMembershipUser(created); setMembershipProjects([]); }
+                    setAdminSuccess(`'${userForm.name}' 사용자가 추가되었습니다. 관리자 외 계정은 아래에서 사업을 배정해주세요.`);
                     resetUserForm(); await loadAdminUsers();
                 } catch (err) { setAdminError(err.message); }
             };
@@ -14529,6 +14557,16 @@
 
                         {/* ── 사용자 관리 탭 ─────────────────────────────────────── */}
                         {adminTab === 'users' && (<div>
+                        {membershipUser && <div className="admin-form" role="group" aria-label="사업 배정">
+                            <h3>{membershipUser.name} — 사업 배정</h3>
+                            <p>선택한 사업만 허용합니다. 모두 해제해 저장하면 배정을 회수합니다. 관리자는 모든 사업에 접근합니다.</p>
+                            {projectsList.map(project => <label key={project.id} style={{ display: 'block', margin: '8px 0' }}>
+                                <input type="checkbox" checked={membershipProjects.includes(project.id)} disabled={membershipLoading} onChange={e => setMembershipProjects(ids => e.target.checked ? [...ids, project.id] : ids.filter(id => id !== project.id))} /> {project.name}
+                            </label>)}
+                            <button className="btn btn-primary" disabled={membershipLoading} onClick={saveMembership}>사업 배정 저장</button>
+                            <button className="btn btn-secondary" disabled={membershipLoading} onClick={() => setMembershipUser(null)}>닫기</button>
+                        </div>}
+
                         {adminError && <div className="error-message">{adminError}</div>}
                         {adminSuccess && <div className="success-message">{adminSuccess}</div>}
 
@@ -14678,6 +14716,7 @@
                                                 </td>
                                                 <td>
                                                     <div className="admin-actions">
+                                                        <button className="btn btn-secondary btn-sm" onClick={() => openMembership(user)}>사업 배정</button>
                                                         <button
                                                             className="btn btn-secondary btn-sm"
                                                             onClick={() => startEditUser(user)}

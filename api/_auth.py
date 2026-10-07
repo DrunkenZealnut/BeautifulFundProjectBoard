@@ -123,6 +123,14 @@ def manage_user(principal,action,fields,accounts):
             if 'password' not in fields: raise AccountError('INVALID_INPUT')
             return accounts.create({k:v for k,v in fields.items() if k!='password'},fields['password'])
         user_id=uuid_string(fields.get('id'))
+        if action=='projects':
+            if set(fields)!={'id','project_ids'} or not isinstance(fields['project_ids'],list) or len(fields['project_ids'])>1000:
+                raise AccountError('INVALID_INPUT')
+            project_ids=list(dict.fromkeys(uuid_string(p) for p in fields['project_ids']))
+            row=accounts._user(user_id)
+            assigned=accounts.server.request('POST','/rest/v1/rpc/set_project_members',schema='bf',
+                                             body={'user_uuid':user_id,'project_uuids':project_ids})
+            return {**profile(row),'project_ids':assigned}
         if action in ('disable','restore'):
             if set(fields)!={'id'}: raise AccountError('INVALID_INPUT')
             return accounts.update_user(user_id,{'is_active':action=='restore'})

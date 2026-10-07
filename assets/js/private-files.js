@@ -32,6 +32,13 @@
    const url=URL.createObjectURL(blob);urls.set(key,url);return url;
   }
   async function retry(record,file){
+   if(disposed)throw Object.assign(new Error('세션이 종료되었습니다.'),{name:'AbortError'});
+   const bytes=await file.arrayBuffer();
+   const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
+   const fingerprint={sha256:digest,name:file.name||'file',size:file.size,type:file.type||''};
+   if(record._retryFingerprint && Object.keys(fingerprint).some(key=>record._retryFingerprint[key]!==fingerprint[key]))throw new Error('처음 선택한 동일 파일로 재시도해주세요.');
+   record={...record,_retryFingerprint:record._retryFingerprint||fingerprint};
+   if(disposed)throw Object.assign(new Error('세션이 종료되었습니다.'),{name:'AbortError'});
    const {bucket,path}=location(record);
    if(!['execution-evidence','project-files'].includes(bucket))throw new Error('비공개 사업 파일만 업로드할 수 있습니다.');
    const result=await supabase.storage.from(bucket).upload(path,file,{upsert:false});
@@ -53,7 +60,16 @@
    if(result.error||!result.data)throw new Error('파일 자료를 등록하지 못했습니다. 업로드를 시작하지 않았습니다.');
    return retry(result.data,file);
   }
-  return {upload,retry,download,preview,location,
+  async function uploadGalleryImage(gallery,file){
+   if(disposed)throw Object.assign(new Error('세션이 종료되었습니다.'),{name:'AbortError'});
+   if(!/^[-a-f0-9]{36}$/i.test(gallery.id||'')||!/^[-a-f0-9]{36}$/i.test(gallery.project_id||'')||!file.type?.startsWith('image/'))throw new Error('사업 사진과 배정을 확인해주세요.');
+   const name=(file.name||'photo').replace(/[^a-zA-Z0-9가-힣._-]/g,'_');
+   const metadata={bucket_id:'project-files',image_path:gallery.project_id+'/'+gallery.id+'/'+name};
+   const result=await supabase.from('galleries').update(metadata).eq('id',gallery.id).select().single();
+   if(result.error||!result.data)throw new Error('사진 자료를 등록하지 못했습니다. 업로드를 시작하지 않았습니다.');
+   return retry({...result.data,file_path:metadata.image_path,file_name:file.name,file_size:file.size},file);
+  }
+  return {upload,uploadGalleryImage,retry,download,preview,location,
    async remove(record){const {bucket,path}=location(record);const result=await supabase.storage.from(bucket).remove([path]);if(result.error)throw new Error('파일을 삭제하지 못했습니다.');},
    dispose(){disposed=true;for(const url of urls.values())URL.revokeObjectURL(url);urls.clear();}
   };

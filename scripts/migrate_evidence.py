@@ -119,7 +119,8 @@ def plan_evidence(server,approved_assets=None):
                     if table=='galleries':
                         entry.update(category=row.get('category'),is_public=row.get('is_public'),execution_id=row.get('execution_id'))
                 if bucket==entry['target_bucket'] and path==entry['target_path']:
-                    continue
+                    if not any(a.get('gallery_id')==row['id'] and a.get('reference_column')==column for a in approved_assets or []):
+                        continue
                 entries.append(entry)
     for approval in approved_assets or []:
         try:
@@ -246,7 +247,7 @@ def save_manifest(path,manifest):
 def resume_manifest(path,server,phase):
     if phase not in ('copy','switch','cleanup'):raise ValueError('Unknown migration phase')
     path=Path(path);manifest=json.loads(path.read_text())
-    if manifest.get('server_url') and manifest['server_url']!=server.url:
+    if manifest.get('version')!=1 or manifest.get('server_url')!=server.url:
         raise ValueError('Manifest belongs to another Supabase instance')
     function={'copy':copy_and_verify,'switch':switch_reference,'cleanup':cleanup_source}[phase]
     for i,entry in enumerate(manifest['entries']):

@@ -74,7 +74,7 @@ class AccountService:
             return profile(rows[0])
         except (ServiceError, AccountError, KeyError, TypeError):
             state = 'needs_recovery'
-            if not linked:
+            if not linked and auth_id:
                 try:
                     if auth_id:
                         self.server.request('DELETE','/auth/v1/admin/users/'+auth_id)

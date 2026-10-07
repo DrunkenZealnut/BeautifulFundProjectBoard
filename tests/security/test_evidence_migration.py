@@ -141,7 +141,7 @@ class EvidenceTests(unittest.TestCase):
     def test_copy_checkpoint_can_resume_and_manifest_is_private(self):
         server=EvidenceTransport();entry=copy_and_verify(plan_evidence(server)[0],server)
         with tempfile.TemporaryDirectory() as folder:
-            path=Path(folder)/'manifest.json';path.write_text(json.dumps({'entries':[entry]}))
+            path=Path(folder)/'manifest.json';path.write_text(json.dumps({'version':1,'server_url':server.url,'entries':[entry]}))
             result=resume_manifest(path,server,'switch')
             self.assertEqual(result['entries'][0]['state'],'referenced')
             self.assertEqual(path.stat().st_mode&0o777,0o600)

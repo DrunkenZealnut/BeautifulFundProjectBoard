@@ -54,7 +54,11 @@ class AuthBrowserTests(unittest.TestCase):
         if parsed.netloc=='127.0.0.1:56321':
             if parsed.path.startswith('/storage/'):
                 self.calls.append((parsed.path,request.method,None,request.headers))
-                if request.method=='GET':route.fulfill(status=200,content_type='text/plain',body='virtual evidence')
+                if request.method=='GET':
+                    if parsed.path.endswith('.png'):
+                        from base64 import b64decode
+                        route.fulfill(status=200,content_type='image/png',body=b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3AAAAABJRU5ErkJggg=='))
+                    else:route.fulfill(status=200,content_type='text/plain',body='virtual evidence')
                 else:route.fulfill(status=200,json={'Key':parsed.path,'Id':'virtual-object'})
                 return
             self.calls.append((parsed.path,request.method,request.post_data,request.headers))
@@ -183,6 +187,17 @@ class AuthBrowserTests(unittest.TestCase):
         self.assertEqual(self.page.get_by_role('button',name='✅ 승인',exact=True).count(),0)
         self.assertEqual(self.page.get_by_role('button',name='일괄 승인',exact=True).count(),0);self.assert_clean()
 
+    def test_admin_assigns_projects_explicitly_from_user_list(self):
+        self.setup_page();self.login()
+        self.page.get_by_role('button',name='⚙️ 관리자',exact=True).click()
+        button=self.page.get_by_role('button',name='사업 배정',exact=True).nth(1)
+        expect(button).to_be_visible(timeout=3000);button.click()
+        self.page.get_by_role('checkbox',name='가상 사업',exact=True).check()
+        self.page.get_by_role('button',name='사업 배정 저장',exact=True).click()
+        expect(self.page.get_by_text('사업 배정을 저장했습니다.',exact=True)).to_be_visible()
+        self.assertEqual(self.admin_calls[-1],{'action':'projects','fields':{'id':'10000000-0000-0000-0000-000000000002','project_ids':[PID]}})
+        self.assert_clean()
+
     def test_admin_schedule_board_gallery_and_evidence_registration(self):
         self.setup_page();self.login();self.page.on('dialog',lambda dialog:dialog.accept())
         self.page.get_by_role('button',name='📅 일정관리',exact=True).click()
@@ -201,6 +216,8 @@ class AuthBrowserTests(unittest.TestCase):
         self.page.get_by_role('button',name='✏️ 글쓰기',exact=True).click()
         self.page.get_by_placeholder('사진 제목을 입력하세요',exact=True).fill('가상 갤러리 등록')
         self.page.get_by_placeholder('비밀번호를 입력하세요',exact=True).fill('virtual-photo-password')
+        from base64 import b64decode
+        self.page.locator('.content-area input[type=file]').set_input_files({'name':'photo.png','mimeType':'image/png','buffer':b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3AAAAABJRU5ErkJggg==')})
         self.page.get_by_role('button',name='등록',exact=True).click()
         expect(self.page.get_by_text('가상 갤러리 등록',exact=True)).to_be_visible()
         self.page.get_by_role('button',name='💰 예산관리',exact=True).click()
@@ -217,6 +234,7 @@ class AuthBrowserTests(unittest.TestCase):
             self.page.get_by_role('button',name='📎 첨부하기',exact=True).first.click()
         chooser.value.set_files({'name':'evidence.txt','mimeType':'text/plain','buffer':b'virtual evidence'})
         expect(self.page.get_by_role('button',name='⬇️ evidence.txt',exact=True)).to_be_visible()
+        self.assertNotEqual(self.rows['galleries'][0]['image_path'],'placeholder')
         for table in ['schedules','boards','galleries','budget_executions']:
             self.assertEqual(self.rows[table][0]['project_id'],PID)
         uploads=[path for path,method,*_ in self.calls if method=='POST' and path.startswith('/storage/')]
