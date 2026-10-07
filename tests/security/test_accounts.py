@@ -20,6 +20,7 @@ class AccountTransport:
         self.fail_link = False
         self.fail_delete = False
         self.fail_operation = False
+        self.fail_change = False
 
     def request(self, method, path, *, body=None, schema=None, bearer=None):
         path_only = urlsplit(path).path
@@ -36,10 +37,17 @@ class AccountTransport:
                     raise ServiceError(503)
                 self.auth.pop(aid, None)
                 return {}
+            if method == 'PUT':
+                self.auth[aid].update(body)
+                return copy.deepcopy(self.auth[aid])
             if aid not in self.auth:
                 raise ServiceError(404)
             return copy.deepcopy(self.auth[aid])
         table = path_only.rsplit('/', 1)[1]
+        if table == 'apply_account_change':
+            if self.fail_change: raise ServiceError(400)
+            self.users[body['user_uuid']].update(body['fields'])
+            return copy.deepcopy(self.users[body['user_uuid']])
         records = self.users if table == 'users' else self.operations
         if method == 'GET':
             rows = list(records.values())
@@ -154,6 +162,41 @@ class AccountTests(unittest.TestCase):
         result = AccountService(transport).recover(operation_id)
         self.assertEqual(result['state'], 'rolled_back')
         self.assertIn(UID, transport.users)
+
+    def test_admin_email_update_changes_both_records_without_auth_id_change(self):
+        transport = AccountTransport()
+        accounts = AccountService(transport)
+        accounts.link_existing(UID, 'correct-password-87')
+        result = accounts.update_user(UID, {'email':'new@example.test','name':'New Name'})
+        self.assertEqual(result['email'], 'new@example.test')
+        self.assertEqual(transport.auth[AID]['email'], 'new@example.test')
+        self.assertEqual(transport.users[UID]['auth_user_id'], AID)
+
+    def test_failed_business_email_update_restores_auth_email(self):
+        transport = AccountTransport()
+        accounts = AccountService(transport)
+        accounts.link_existing(UID, 'correct-password-87')
+        transport.fail_change = True
+        with self.assertRaises(AccountError):
+            accounts.update_user(UID, {'email':'new@example.test'})
+        self.assertEqual(transport.users[UID]['email'], 'admin@example.test')
+        self.assertEqual(transport.auth[AID]['email'], 'admin@example.test')
+
+    def test_update_rejects_auth_mapping_and_combined_password_change(self):
+        for fields in [{'auth_user_id':AID}, {'name':'New','password':'new-password-87'}]:
+            with self.assertRaises(AccountError):
+                AccountService(AccountTransport()).update_user(UID,fields)
+
+    def test_create_invalid_field_types_and_lengths_are_rejected_before_writes(self):
+        for bad in [{'username':None},{'name':17},{'email':'x'*110+'@example.test'},
+                    {'phone':{}},{'organization':'x'*101}]:
+            transport = AccountTransport()
+            fields = dict(username='new',email='new@example.test',name='New',role='viewer')
+            fields.update(bad)
+            with self.assertRaises(AccountError):
+                AccountService(transport).create(fields,'correct-password-87')
+            self.assertEqual(list(transport.users),[UID])
+            self.assertEqual(transport.auth,{})
 
 
 if __name__ == '__main__':

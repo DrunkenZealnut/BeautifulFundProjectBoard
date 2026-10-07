@@ -105,6 +105,9 @@ class AccountService:
         validate_password(password)
         if not isinstance(fields,dict) or set(fields) - set(PROFILE_FIELDS.split(',')[1:]):
             raise AccountError('INVALID_INPUT')
+        for key,limit in {'username':50,'email':100,'name':100,'phone':20,'organization':100,'position':50}.items():
+            if key in fields and (not isinstance(fields[key],str) or len(fields[key])>limit):
+                raise AccountError('INVALID_INPUT')
         username = fields.get('username','').strip()
         email = fields.get('email','').strip().lower()
         name = fields.get('name','').strip()
@@ -125,6 +128,55 @@ class AccountService:
                 pass  # Retained inactive rows remain visible to the administrator for recovery.
             raise AccountError() from None
 
+    def update_user(self,user_id,fields):
+        limits={'username':50,'email':100,'name':100,'phone':20,'organization':100,'position':50}
+        if not isinstance(fields,dict) or not fields or set(fields)-set(limits)-{'role','is_active'}:
+            raise AccountError('INVALID_INPUT')
+        fields=dict(fields)
+        for key,value in fields.items():
+            if key in limits and (not isinstance(value,str) or len(value)>limits[key]
+                                  or (key in ('username','name','email') and not value.strip())):
+                raise AccountError('INVALID_INPUT')
+        if 'role' in fields and fields['role'] not in ROLES: raise AccountError('INVALID_INPUT')
+        if 'is_active' in fields and type(fields['is_active']) is not bool: raise AccountError('INVALID_INPUT')
+        if 'email' in fields:
+            fields['email']=fields['email'].strip().lower()
+            if '@' not in fields['email']: raise AccountError('INVALID_INPUT')
+        row=self._user(user_id)
+        email_change='email' in fields and fields['email']!=row['email']
+        operation_id=None
+        auth_changed=False
+        committed=False
+        try:
+            if email_change:
+                if not row.get('auth_user_id'): raise AccountError('INVALID_INPUT')
+                operation_id=str(uuid4())
+                self.server.request('POST','/rest/v1/account_operations',schema='bf',body={
+                    'id':operation_id,'user_id':row['id'],'auth_user_id':row['auth_user_id'],
+                    'state':'prepared','operation_kind':'email','context':{'old_email':row['email'],'new_email':fields['email']}})
+                self.server.request('PUT','/auth/v1/admin/users/'+row['auth_user_id'],body={'email':fields['email'],'email_confirm':True})
+                auth_changed=True
+            updated=self.server.request('POST','/rest/v1/rpc/apply_account_change',schema='bf',
+                                         body={'user_uuid':row['id'],'fields':fields})
+            committed=True
+            if operation_id: self._state(operation_id,state='linked')
+            return profile(updated)
+        except ServiceError:
+            if operation_id:
+                state='needs_recovery'
+                if not committed:
+                    try:
+                        # Re-read the business record: an HTTP timeout may follow a committed transaction.
+                        authoritative=self._user(row['id'])
+                        if auth_changed:
+                            self.server.request('PUT','/auth/v1/admin/users/'+row['auth_user_id'],
+                                                body={'email':authoritative['email'],'email_confirm':True})
+                        state='linked' if authoritative['email']==fields['email'] else 'rolled_back'
+                    except ServiceError: pass
+                try: self._state(operation_id,state=state)
+                except ServiceError: pass
+            raise AccountError() from None
+
     def recover(self, operation_id):
         operation_id = uuid_string(operation_id)
         operations = self._rows('account_operations?id=eq.'+operation_id+'&select=*')
@@ -134,6 +186,14 @@ class AccountService:
         if op['state'] == 'rolled_back':
             return {'id':operation_id,'state':'rolled_back'}
         user_rows = self._rows('users?id=eq.'+op['user_id']+'&select='+PROFILE_FIELDS+',auth_user_id,is_active')
+        if op.get('operation_kind')=='email':
+            if len(user_rows)!=1 or user_rows[0].get('auth_user_id')!=op.get('auth_user_id'):
+                raise AccountError('RECOVERY_REQUIRED')
+            self.server.request('PUT','/auth/v1/admin/users/'+uuid_string(op['auth_user_id']),
+                                body={'email':user_rows[0]['email'],'email_confirm':True})
+            state='linked' if user_rows[0]['email']==op.get('context',{}).get('new_email') else 'rolled_back'
+            self._state(operation_id,state=state)
+            return {'id':operation_id,'state':state}
         auth_id = op.get('auth_user_id')
         if not auth_id:
             # A crash can occur between Auth creation and recording its returned ID.
