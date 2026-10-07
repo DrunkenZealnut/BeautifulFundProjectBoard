@@ -28,7 +28,7 @@ class AuthBrowserTests(unittest.TestCase):
         cls.playwright=sync_playwright().start();cls.browser=cls.playwright.chromium.launch(headless=True)
     @classmethod
     def tearDownClass(cls):cls.browser.close();cls.playwright.stop()
-    def setup_page(self,width=1440,role='admin',inactive=False,forged=False):
+    def setup_page(self,width=1440,role='admin',inactive=False,forged=False,local=False):
         self.context=self.browser.new_context(viewport={'width':width,'height':900 if width>400 else 844},service_workers='block')
         self.addCleanup(self.context.close)
         self.page=self.context.new_page();self.errors=[];self.external=[];self.calls=[]
@@ -39,7 +39,7 @@ class AuthBrowserTests(unittest.TestCase):
         self.admin_failure=False;self.admin_calls=[]
         self.rows={'users':[dict(self.profile,is_active=True),dict(id='10000000-0000-0000-0000-000000000002',username='virtual-staff',name='가상 직원',email='staff@example.test',role='staff',is_active=True)],'projects':[dict(id=PID,name='가상 사업',organization='가상 기관',year=2026,is_active=True)]}
         self.session=dict(access_token=token(),refresh_token='virtual-refresh',expires_in=3600,token_type='bearer',user={'id':AID,'email':'virtual@example.test','aud':'authenticated','role':'authenticated'})
-        init="window.BF_LOCAL_CONFIG={supabaseUrl:'"+DB+"',supabaseKey:'local-test-anon-key'};"
+        init="window.BF_LOCAL_CONFIG={supabaseUrl:'"+(ORIGIN if local else DB)+"',supabaseKey:'local-test-anon-key',autoLogin:"+('true' if local else 'false')+"};"
         if forged:init+="localStorage.setItem('bf_user_session',JSON.stringify({id:'forged',role:'admin',expiresAt:9999999999999}));"
         self.page.add_init_script(init)
         self.page.route('**/*',self.route)
@@ -51,7 +51,7 @@ class AuthBrowserTests(unittest.TestCase):
         if parsed.netloc not in ('127.0.0.1:8877','127.0.0.1:56321'):
             if 'supabase.co' in parsed.netloc or 'vercel.app' in parsed.netloc or request.resource_type not in ('script','stylesheet','font'):self.external.append(url)
             route.fulfill(status=200,content_type='application/javascript',body='');return
-        if parsed.netloc=='127.0.0.1:56321':
+        if parsed.netloc=='127.0.0.1:56321' or parsed.path.startswith(('/rest/','/storage/')):
             if parsed.path.startswith('/storage/'):
                 self.calls.append((parsed.path,request.method,None,request.headers))
                 if request.method=='GET':
@@ -85,6 +85,8 @@ class AuthBrowserTests(unittest.TestCase):
             singular='application/vnd.pgrst.object+json' in request.headers.get('accept','')
             if singular and isinstance(value,list):value=value[0] if value else None
             route.fulfill(status=200,json=value,headers={'Access-Control-Allow-Origin':ORIGIN,'Access-Control-Allow-Headers':'*','content-range':'0-0/0'});return
+        if parsed.path=='/api/local-session':
+            route.fulfill(status=200,json={'profile':self.profile});return
         if parsed.path=='/api/auth':
             data=json.loads(request.post_data or '{}')
             if data.get('action')=='login':route.fulfill(status=200,json={'session':self.session,'profile':self.profile})
@@ -240,5 +242,36 @@ class AuthBrowserTests(unittest.TestCase):
         uploads=[path for path,method,*_ in self.calls if method=='POST' and path.startswith('/storage/')]
         self.assertTrue(any('/execution-evidence/'+PID+'/' in path for path in uploads))
         self.assertTrue(any('/project-files/'+PID+'/' in path for path in uploads));self.assert_clean()
+
+
+
+    def test_local_desktop_opens_dashboard_without_login(self):
+        self.setup_page(local=True)
+        expect(self.page.get_by_role('button',name='💰 예산관리',exact=True)).to_be_visible(timeout=15000)
+        self.assertEqual(self.page.get_by_role('button',name='로그인',exact=True).count(),0)
+        self.assertEqual(self.page.get_by_role('button',name='로그아웃',exact=True).count(),0)
+        expect(self.page.get_by_text('로컬 · Supabase 연결',exact=True)).to_be_visible()
+        self.page.reload()
+        expect(self.page.get_by_role('button',name='💰 예산관리',exact=True)).to_be_visible(timeout=15000)
+        self.assert_clean()
+
+    def test_local_mobile_opens_without_login(self):
+        self.setup_page(width=390,local=True)
+        expect(self.page.get_by_role('button',name='💰 예산관리',exact=True)).to_be_visible(timeout=15000)
+        self.assertEqual(self.page.get_by_placeholder('아이디를 입력하세요').count(),0)
+        self.assert_clean()
+
+    def test_local_profile_has_no_password_form(self):
+        self.setup_page(local=True)
+        expect(self.page.get_by_text('로컬 · Supabase 연결',exact=True)).to_be_visible(timeout=15000)
+        self.page.locator('.user-name').click()
+        self.assertEqual(self.page.locator('input[type=password]').count(),0)
+        self.assert_clean()
+
+    def test_local_connection_failure_has_retry_without_login(self):
+        self.setup_page(local=True,inactive=True)
+        expect(self.page.get_by_role('button',name='다시 연결',exact=True)).to_be_visible(timeout=15000)
+        self.assertEqual(self.page.get_by_placeholder('아이디를 입력하세요').count(),0)
+        self.assert_clean()
 
 if __name__=='__main__':unittest.main()

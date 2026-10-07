@@ -2421,6 +2421,7 @@
     <script src="assets/js/access.js"></script>
     <script src="assets/js/private-files.js"></script>
     <script src="assets/js/auth-client.js"></script>
+    <script src="assets/js/local-client.js"></script>
     <script>
         Babel.registerPreset('bf-runtime', () => ({ presets: [[Babel.availablePresets.react, { runtime: 'classic' }]], overrides: [{ compact: true }] }));
     </script>
@@ -2437,14 +2438,16 @@
         const supabaseUrl = localConfig?.supabaseUrl || 'https://exnloiyzmdzbhljwwxrs.supabase.co';
         const supabaseKey = localConfig?.supabaseKey || 'sb_publishable_6EjqM_6qP_wFQGD54P2M9Q_eULAJHnJ';
 
+        const localMode = !!(localConfig?.autoLogin && localConfig.supabaseUrl === location.origin);
         let authClient;
         // Supabase 클라이언트 초기화
         const supabase = window.supabase.createClient(supabaseUrl, supabaseKey, {
             db: { schema: 'bf' },
+            ...(localMode ? { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } } : {}),
             global: { fetch: (input, options) => authClient ? authClient.databaseFetch(input, options) : fetch(input, options) }
         });
 
-        authClient = BF.auth.createClient(supabase);
+        authClient = localMode ? BF.local.createClient(supabase) : BF.auth.createClient(supabase);
 
         // ===== 프로젝트 전역 설정 상수 =====
         const CONFIG = {
@@ -4838,14 +4841,14 @@
                 document.addEventListener('visibilitychange', revalidate);
                 return () => { live = false; unsubscribe(); window.removeEventListener('focus', revalidate); document.removeEventListener('visibilitychange', revalidate); };
             }, []);
-            if (!ready) return <div className="loading" role="status">로그인 상태를 확인하고 있습니다...</div>;
-            if (!user) return <LoginPage />;
+            if (!ready) return <div className="loading" role="status">{localMode ? '사업 자료에 연결하고 있습니다...' : '로그인 상태를 확인하고 있습니다...'}</div>;
+            if (!user) return localMode ? <div role="alert" className="loading">사업 자료에 연결하지 못했습니다. 인터넷 연결과 활성 관리자 설정을 확인해주세요.<br /><button className="btn btn-primary" onClick={() => location.reload()}>다시 연결</button></div> : <LoginPage />;
             return <AuthenticatedProjectManagementSystem key={user.id + ':' + user.role} currentUser={user} />;
         }
 
         function AuthenticatedProjectManagementSystem({ currentUser }) {
             const can = action => BF.access.can(currentUser, action);
-            const fileClient = useMemo(() => BF.files.createClient(supabase, supabaseUrl), []);
+            const fileClient = useMemo(() => BF.files.createClient(supabase, localConfig?.sourceSupabaseUrl || supabaseUrl), []);
             const [pendingUploads, setPendingUploads] = useState([]);
             useEffect(() => () => fileClient.dispose(), [fileClient]);
             const uploadPrivate = async (table, row, file, projectId) => {
@@ -15194,9 +15197,9 @@
                                     <div className="user-name" style={{ cursor: 'pointer', textDecoration: 'underline dotted' }} onClick={openProfileModal} title="프로필 수정">{currentUser.name}</div>
                                     <div className="user-role">{roleLabels[currentUser.role] || currentUser.role}</div>
                                 </div>
-                                <button className="logout-btn" onClick={handleLogout}>
+                                {localMode ? <span style={{ fontSize: 12 }}>로컬 · Supabase 연결</span> : <button className="logout-btn" onClick={handleLogout}>
                                     로그아웃
-                                </button>
+                                </button>}
                             </div>
                         </div>
                     </div>
@@ -15258,7 +15261,7 @@
                                         <label>전화번호</label>
                                         <input type="tel" value={profileForm.phone} onChange={e => setProfileForm(p => ({ ...p, phone: e.target.value, phoneEdited: true }))} />
                                     </div>
-                                    <div style={{ borderTop: '1px solid #E2E8F0', marginTop: 16, paddingTop: 16 }}>
+                                    {!localMode && (<div style={{ borderTop: '1px solid #E2E8F0', marginTop: 16, paddingTop: 16 }}>
                                         <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8, color: '#E53E3E' }}>🔒 비밀번호 변경</div>
                                         <div className="schedule-form-group">
                                             <label>현재 비밀번호</label>
@@ -15286,7 +15289,7 @@
                                                 <span style={{ fontSize: 11, color: '#E53E3E', marginTop: 4, display: 'block' }}>비밀번호가 일치하지 않습니다.</span>
                                             )}
                                         </div>
-                                    </div>
+                                    </div>)}
                                 </div>
                                 <div className="schedule-modal-footer">
                                     <button className="btn btn-secondary" onClick={() => setProfileModal(false)}>취소</button>
@@ -15733,7 +15736,10 @@
       })();
     </script>
     <script>
-        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/service-worker.js').catch(function(){});
+        if ('serviceWorker' in navigator) {
+            if (window.BF_LOCAL_CONFIG?.autoLogin && ['localhost','127.0.0.1'].includes(location.hostname)) navigator.serviceWorker.getRegistrations().then(rows => rows.forEach(row => row.unregister())).catch(function(){});
+            else navigator.serviceWorker.register('/service-worker.js').catch(function(){});
+        }
         window.addEventListener('online', function(){
             document.getElementById('offline-banner').className='offline-banner';
             // F-09: 온라인 복귀 시 자동 데이터 갱신

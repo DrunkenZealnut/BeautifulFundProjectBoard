@@ -19,3 +19,8 @@ content/kb/_raw/**
 content/templates/visual/_samples/**
 supabase/.temp/**
 .playwright-mcp/**
+
+# Local single-user server and launcher never belong to hosted deployments.
+scripts/local_app.py
+start-local.command
+.venv-local/**
