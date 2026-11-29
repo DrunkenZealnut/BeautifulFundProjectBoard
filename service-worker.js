@@ -1,9 +1,10 @@
-const CACHE_NAME = 'bf-project-auth-v2';
+const CACHE_NAME = 'bf-project-auth-v3';
 const ASSETS = [
   '/index.html',
   '/assets/js/auth-client.js',
   '/assets/js/access.js',
   '/assets/js/private-files.js',
+  '/assets/js/execution-tax.js',
   'https://unpkg.com/react@18/umd/react.development.js',
   'https://unpkg.com/react-dom@18/umd/react-dom.development.js',
   'https://unpkg.com/@babel/standalone/babel.min.js',

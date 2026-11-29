@@ -185,6 +185,16 @@ HWPX templates in `api/hwpxskill_templates/{base,gonmun,report,minutes,proposal}
 - 예산관리 「🔗 거래처 규칙」 탭(`budgetTab === 'rules'`): 규칙 CRUD + `computeRuleSuggestions`(같은 수취인 2건↑, 최빈 항목 80%↑, 규칙 미적용; 최상위 `useMemo` `ruleSuggestions`) 일괄 저장
 - 2·3차(세금계산서 파서·기존 건 매칭·영수증 OCR)는 설계서 `docs/02-design/features/증빙-예산항목-자동배정.design.md` §9 참조
 
+### 집행 세금·공제 입력 (F-18)
+
+`bf.budget_executions`의 null 허용 열 `income_type`(`earned`/`daily`/`other`/`business`)·`gross_amount`·`income_tax`·`local_tax`·`insurance_employee`·`work_days` (`supabase/migrations/202610250007_execution_tax.sql`). 설계: `docs/02-design/features/F-18-집행-세금-입력.design.md`.
+
+- 계산·검증·증빙·안내 규칙은 `assets/js/execution-tax.js`(`BF.tax`) 하나로 — `calculate`(기타 8%·사업 3%·일용 (일당−15만)×2.7%, 10원 미만 절사, 근로는 간이세액표 직접 입력), `summarize`(실지급액·확인할 점), `documents`(세금 증빙), `toColumns`(빈 소득 종류 = 세금 열 전부 null). 테스트 `tests/security/execution-tax.test.cjs`. 「원천징수계산」 탭·회계가이드 계산기도 같은 10원 절사
+- `amount`는 통장 출금액 그대로 — `gross_amount`와 따로 둔다. 원천세를 운영통장으로 옮긴 이체는 별도 집행
+- 기능 플래그 `capabilities.execution_tax`(로컬 서버는 PostgREST 정의, 운영 RPC는 `information_schema`). 꺼져 있으면 패널·요약·엑셀 열을 그리지 않고 insert/update에 세금 열을 보내지 않는다 — 열 없는 DB에 보내면 저장이 실패한다
+- 화면: 모듈 수준 `TaxFields`(집행등록·수정)·`TaxSummary`(집행내역). 필요 증빙·미비 건수는 `withTaxDocs`. 입금확인증 수수료 후속 건은 세금 열을 비운다. 일괄등록은 세금을 받지 않는다
+- 「❓ 자세한 안내」는 `helpBus.openAt('<slug>')` — `check_manual.py` M2가 `go('…')`와 함께 검사하고, M1은 index.html이 불러오는 `assets/js` 모듈의 문구도 화면 문구로 인정한다
+
 ### Authentication
 - SHA-256 hashed password check against `users` table (client-side, no Supabase Auth)
 - Session in `localStorage` (`bf_user_session`), 24h expiry
@@ -199,6 +209,7 @@ Gross > 125,000원 → 소득세 8% + 지방소득세 0.8% (소득세의 10%)
 Gross ≤ 125,000원 → 면세
 Net = Gross - incomeTax - localTax
 ```
+기타소득 기준이다. 세액은 10원 미만 절사. 근로·일용근로·사업소득은 F-18(`BF.tax`) 참조.
 
 ### Budget Hierarchy
 Category (사업비/운영비) → Subcategory → Line Item → Executions
@@ -260,6 +271,7 @@ bkit PDCA workflow: `01-plan/features/*.plan.md` → `02-design/features/*.desig
 | `api/hwpxfill_templates/` | Placeholder-preprocessed HWPX form templates (generated, do not hand-edit) |
 | `templates/` | 재단 서식 원본 (무수정 보존) |
 | `scripts/preprocess_templates.py` | templates/ → hwpxfill_templates/ 전처리 (재실행 가능) |
+| `assets/js/execution-tax.js` | 집행 세금·공제 계산·증빙·안내 규칙 `BF.tax` (F-18) |
 | `scripts/check_manual.py` | 사용 매뉴얼 검사 — 화면 라벨·앵커·도움말 맥락·개인정보 (F-17) |
 | `docs/manual/관리시스템.md` | 관리시스템 사용 매뉴얼 — 앱 「❓ 도움말」이 그대로 렌더 (F-17) |
 | `vercel.json` | Deployment config + security headers |
