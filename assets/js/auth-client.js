@@ -5,8 +5,9 @@
 })(typeof globalThis!=='undefined'?globalThis:this,function(){
   'use strict';
   const invalidated=()=>Object.assign(new Error('세션이 변경되었습니다.'),{name:'AbortError'});
-  // 4xx는 자격 증명이 무효하다는 응답이다. 상태가 없거나(연결 끊김) 5xx면 일시적 장애로 보고 세션을 지우지 않는다.
-  const rejected=status=>Number(status)>=400&&Number(status)<500;
+  // 4xx는 자격 증명이 무효하다는 응답이다. 상태가 없거나(연결 끊김) 5xx, 시간 초과·요청 제한(408·425·429)이면
+  // 일시적 장애로 보고 세션을 지우지 않는다.
+  const rejected=status=>Number(status)>=400&&Number(status)<500&&![408,425,429].includes(Number(status));
   function createClient(supabase,fetchImpl=globalThis.fetch.bind(globalThis)){
     let profile=null,generation=0,scopeGeneration=0,restoreSequence=0,unreachable=false;
     const listeners=new Set(),controllers=new Set();

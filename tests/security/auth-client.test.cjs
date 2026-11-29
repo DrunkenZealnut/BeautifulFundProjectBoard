@@ -99,3 +99,15 @@ test('re-verifying the same profile does not re-render subscribers',async()=>{
   await client.restore();await client.restore();assert.equal(profiles.length,1);
   state.profile={...state.profile,name:'바뀐 이름'};await client.restore();assert.equal(profiles.length,2);
 });
+test('rate limited or timed out verification is temporary, not a sign-out',async()=>{
+  for(const status of [408,425,429]){
+    const {supabase,state}=fixture();state.session={access_token:'old'};
+    const client=createClient(supabase,async()=>new Response('',{status:401}));await client.restore();
+    supabase.rpc=async()=>({error:{message:'Too Many Requests'},status,data:null});
+    assert.equal((await client.restore()).id,'business-1');
+    supabase.auth.getUser=async()=>({error:Object.assign(new Error('rate limited'),{status}),data:{user:null}});
+    assert.equal((await client.restore()).id,'business-1');
+    supabase.auth.refreshSession=async()=>({error:Object.assign(new Error('rate limited'),{status})});
+    await assert.rejects(client.apiFetch('/api/hwpx'),/갱신하지 못했습니다/);assert.equal(state.session.access_token,'old');
+  }
+});
