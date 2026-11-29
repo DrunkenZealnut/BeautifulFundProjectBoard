@@ -1,0 +1,35 @@
+# motion-event 샘플 — 가상 행사 (실명·실제 신청 링크 아님). fill → render 로 두 비율 MP4·대표 이미지 확인
+template: motion-event
+page: 1
+slots:
+  signoff_left: 청년노동자인권센터
+  signoff_right: 샘플 행사
+  eyebrow: 교육·토론회 4회
+  headline_1: '"들리지 않는"'
+  headline_2: 일터의 목소리를
+  headline_3: '"듣다"'
+  when: 매주 목요일 저녁 7시 · 4회
+  lede_1: "학교에서,\n현장실습에서,\n첫 일터에서."
+  lede_2: 청년들이 겪는 일을 함께 듣고 이야기합니다.
+  program_label: 프로그램
+  program_title: 매주 목요일, 네 번의 이야기
+  sessions:
+    - { i: 0, nth: 첫 번째, md: "3.5", dow: 목, title: 첫 출근 전에 알아야 할 것, subtitle: 근로계약과 안전교육, speaker: 강사 가, role: 노동인권 활동가, mode: 오프라인+온라인, initial: 가, photo: "" }
+    - { i: 1, nth: 두 번째, md: "3.12", dow: 목, title: 현장실습의 하루, subtitle: 직업계고 졸업생의 이야기, speaker: 강사 나, role: 청년 노동자, mode: 오프라인+온라인, initial: 나, photo: "" }
+    - { i: 2, nth: 세 번째, md: "3.19", dow: 목, title: 지역에서 일한다는 것, subtitle: 지방 제조업 청년의 일과 삶, speaker: 강사 다, role: 지역 활동가, mode: 온라인, initial: 다, photo: "" }
+    - { i: 3, nth: 네 번째, md: "3.26", dow: 목, title: 안전은 배울 수 있다, subtitle: 교과서와 교실에서 시작하는 안전보건교육, speaker: 강사 라, role: 연구자, note: 패널 추후공지, mode: 오프라인+온라인, initial: 라, photo: "" }
+  info_label: 일시·장소
+  range: 3.5 ~ 3.26
+  time_text: 매주 목요일 저녁 7시
+  venue: 행사 장소
+  area: 서울
+  format_text: 오프라인 + 온라인 · 회차당 30명
+  format_note: 세 번째 이야기는 온라인으로 진행합니다
+  cta_label: 참여 신청
+  url_text: example.org/apply
+  hosts_label: 주최
+  hosts_text: 청년노동자인권센터 · 함께하는 단체
+  credit: 이 행사는 아름다운재단 지원으로 진행됩니다.
+  logo_funder: ../../../brand/logo/funder.png
+raw:
+  qr_svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 21 21"><path fill="#1F2433" d="M0 0h7v7h-7zM14 0h7v7h-7zM0 14h7v7h-7z"/><text x="10.5" y="12" font-size="3" text-anchor="middle" fill="#1F2433">QR</text></svg>'

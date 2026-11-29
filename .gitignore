@@ -44,6 +44,7 @@ content/kb/_raw/
 content/templates/visual/_samples/*.html
 content/templates/visual/_samples/*.png
 content/templates/visual/_samples/*.pdf
+content/templates/visual/_samples/*.mp4
 
 # Isolated workspaces
 .worktrees/
