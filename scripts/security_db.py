@@ -18,6 +18,9 @@ def prepare():
     local_supabase = LOCAL / 'supabase'
     migrations = local_supabase / 'migrations'
     migrations.mkdir(parents=True, exist_ok=True)
+    # Files from an earlier checkout must not be applied or tested again.
+    for stale in [*migrations.glob('*.sql'), *(local_supabase / 'tests').glob('*.sql')]:
+        stale.unlink()
     shutil.copyfile(ROOT / 'tests/security/supabase/config.toml', local_supabase / 'config.toml')
     shutil.copyfile(ROOT / 'tests/security/fixtures/bf_baseline.sql', migrations / '20261006000000_baseline.sql')
     for source in (ROOT / 'supabase/migrations').glob('*.sql'):
@@ -56,7 +59,8 @@ def main():
             run('start', '-x', EXCLUDE)
             run('db', 'reset', '--local', '--no-seed')
         elif args.action == 'test':
-            run('migration', 'up', '--local','--include-all')
+            # Reset reapplies every current migration; `migration up` skips an edited file whose version already ran.
+            run('db', 'reset', '--local', '--no-seed')
             run('test', 'db')
         else:
             run('stop')

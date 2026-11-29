@@ -38,7 +38,7 @@ Open `http://localhost:8000`. Same-origin `/api/auth` must run for login. No aut
 
 ## Database Setup
 
-The canonical **running schema is `bf`**. Inspect actual structure/ownership before applying `supabase/migrations/20261007000{1,2,3,4,5}_*.sql`. Follow `docs/security/auth-rollout.md`: backups, Auth links, project assignments, policy and app transition, private file migration, role verification. Do not replay historical `public` migrations, sample administrator SQL or `exec_sql` into production. Legacy public replicas require a reviewed ownership allowlist. Local fixture commands never use production credentials.
+The canonical **running schema is `bf`**. Inspect actual structure/ownership before applying `supabase/migrations/20261007000{1,2,3,4,5}_*.sql` and `202611290008_account_change_guard.sql`. Follow `docs/security/auth-rollout.md`: backups, Auth links, project assignments, policy and app transition, private file migration, role verification. Do not replay historical `public` migrations, sample administrator SQL or `exec_sql` into production. Legacy public replicas require a reviewed ownership allowlist. Local fixture commands never use production credentials.
 
 ## Architecture
 

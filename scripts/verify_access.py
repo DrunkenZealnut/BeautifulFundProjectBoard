@@ -129,6 +129,13 @@ def verify_access(base_url: str, sessions: dict[str, Session], project_ids: dict
             probe(role+'.storage.private',role,'/storage/v1/object/authenticated/'+encoded,predicate,storage=True)
     else:
         record('storage','not_run')
+    # 직원이 배정되지 않은 사업의 증빙은 받을 수 없어야 한다
+    foreign_bucket=project_ids.get('foreign_evidence_bucket');foreign_path=project_ids.get('foreign_evidence_path')
+    if foreign_bucket and foreign_path:
+        encoded=urllib.parse.quote(foreign_bucket+'/'+foreign_path,safe='/')
+        probe('staff.storage.foreign','staff','/storage/v1/object/authenticated/'+encoded,lambda s,v:s in (400,401,403,404),storage=True)
+    else:
+        record('staff.storage.foreign','not_run')
     record('browser',browser_status if browser_status in ('pass','fail') else 'not_run')
     record('legacy_inventory',inventory_status if inventory_status in ('pass','fail') else 'not_run')
     if local_write_checks:
@@ -144,6 +151,7 @@ def main():
     parser.add_argument('--api-url')
     parser.add_argument('--own',required=True);parser.add_argument('--foreign',required=True)
     parser.add_argument('--evidence-bucket');parser.add_argument('--evidence-path')
+    parser.add_argument('--foreign-evidence-bucket');parser.add_argument('--foreign-evidence-path',help='Evidence path in the --foreign project (staff download must be denied)')
     parser.add_argument('--session-file',type=Path,help='0600 JSON role → {access_token, api_key}; never printed')
     parser.add_argument('--local-write-checks',action='store_true')
     args=parser.parse_args()
@@ -159,7 +167,8 @@ def main():
             for role in ('admin','staff','viewer','participant','inactive'):
                 token=getpass.getpass(role+' access token (blank = not_run): ')
                 if token:sessions[role]=Session(token,key)
-        project_ids={'own':args.own,'foreign':args.foreign,'evidence_bucket':args.evidence_bucket,'evidence_path':args.evidence_path}
+        project_ids={'own':args.own,'foreign':args.foreign,'evidence_bucket':args.evidence_bucket,'evidence_path':args.evidence_path,
+                     'foreign_evidence_bucket':args.foreign_evidence_bucket,'foreign_evidence_path':args.foreign_evidence_path}
         report=verify_access(args.url,sessions,project_ids,api_base_url=args.api_url,local_write_checks=args.local_write_checks)
     except Exception:
         parser.exit(2,'Verification setup failed; check protected inputs.\n')

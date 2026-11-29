@@ -130,6 +130,16 @@ class EvidenceTests(unittest.TestCase):
         self.assertNotIn(('attachments',entry['source_path']),server.files)
         self.assertEqual(server.files[entry['target_bucket'],entry['target_path']],b'virtual evidence bytes')
 
+    def test_gallery_original_and_thumbnail_with_same_name_both_migrate(self):
+        server=EvidenceTransport();gid='50000000-0000-0000-0000-000000000002'
+        server.rows['galleries']=[{'id':gid,'project_id':PID,'bucket_id':'attachments','thumbnail_bucket_id':'attachments',
+                                   'image_path':'original/photo.jpg','thumbnail_path':'thumb/photo.jpg','category':'활동사진','is_public':False}]
+        server.files['attachments','original/photo.jpg']=b'original bytes'
+        server.files['attachments','thumb/photo.jpg']=b'thumbnail bytes'
+        entries=[e for e in plan_evidence(server) if e['reference_table']=='galleries']
+        self.assertEqual(len({e['target_path'] for e in entries}),2)
+        for entry in entries:self.assertEqual(copy_and_verify(entry,server)['state'],'copied_verified')
+
     def test_one_remaining_reference_prevents_source_deletion(self):
         server=EvidenceTransport()
         server.rows['documents'].append(dict(server.rows['documents'][0],id='40000000-0000-0000-0000-000000000002'))

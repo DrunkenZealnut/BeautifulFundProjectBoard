@@ -33,10 +33,12 @@ class AuthBrowserTests(unittest.TestCase):
         self.addCleanup(self.context.close)
         self.page=self.context.new_page();self.errors=[];self.external=[];self.calls=[]
         self.page.on('pageerror',lambda error:self.errors.append(str(error)))
-        self.page.on('console',lambda message:self.errors.append(message.text) if message.type=='error' and not (getattr(self,'admin_failure',False) and message.text=='Failed to load resource: the server responded with a status of 400 (Bad Request)') else None)
+        self.page.on('console',lambda message:self.errors.append(message.text) if message.type=='error' and not (getattr(self,'admin_failure',False) and message.text=='Failed to load resource: the server responded with a status of 400 (Bad Request)') and not any(message.text.startswith('Failed to load resource: the server responded with a status of '+code) for code in self.expected_status) else None)
         self.profile=dict(id=UID,username='virtual-admin',name='가상 관리자',email='virtual@example.test',role=role,phone='',organization='가상 기관',position='')
         self.inactive=inactive
-        self.admin_failure=False;self.admin_calls=[]
+        self.admin_failure=False;self.admin_calls=[];self.fail_writes=set()
+        # Statuses a test injects on purpose; the browser logs them as resource errors.
+        self.expected_status={'503'} if local and inactive else set()
         self.rows={'users':[dict(self.profile,is_active=True),dict(id='10000000-0000-0000-0000-000000000002',username='virtual-staff',name='가상 직원',email='staff@example.test',role='staff',is_active=True)],'projects':[dict(id=PID,name='가상 사업',organization='가상 기관',year=2026,is_active=True)]}
         self.session=dict(access_token=token(),refresh_token='virtual-refresh',expires_in=3600,token_type='bearer',user={'id':AID,'email':'virtual@example.test','aud':'authenticated','role':'authenticated'})
         init="window.BF_LOCAL_CONFIG={supabaseUrl:'"+(ORIGIN if local else DB)+"',supabaseKey:'local-test-anon-key',autoLogin:"+('true' if local else 'false')+"};"
@@ -71,6 +73,8 @@ class AuthBrowserTests(unittest.TestCase):
             elif parsed.path=='/rest/v1/rpc/execution_summaries':value=[dict(id='30000000-0000-0000-0000-000000000001',project_id=PID,execution_date='2026-10-01',budget_item_name='가상 항목',amount=12000,status='pending',recipient='PRIVATE_PAYEE',description='PRIVATE_DESCRIPTION',notes='PRIVATE_NOTES')]
             else:
                 table=parsed.path.rsplit('/',1)[-1];values=self.rows.setdefault(table,[])
+                if request.method!='GET' and table in self.fail_writes:
+                    route.fulfill(status=403,json={'code':'42501','message':'permission denied'},headers={'Access-Control-Allow-Origin':ORIGIN,'Access-Control-Allow-Headers':'*'});return
                 query=parse_qs(parsed.query)
                 filtered=values
                 for key,terms in query.items():
@@ -92,6 +96,7 @@ class AuthBrowserTests(unittest.TestCase):
             if singular and isinstance(value,list):value=value[0] if value else None
             route.fulfill(status=200,json=value,headers={'Access-Control-Allow-Origin':ORIGIN,'Access-Control-Allow-Headers':'*','content-range':'0-0/0'});return
         if parsed.path=='/api/local-session':
+            if self.inactive:route.fulfill(status=503,json={'error':{'message':'가상 로컬 연결 실패'}});return
             route.fulfill(status=200,json={'profile':self.profile});return
         if parsed.path=='/api/auth':
             data=json.loads(request.post_data or '{}')
@@ -333,6 +338,21 @@ class AuthBrowserTests(unittest.TestCase):
             self.page.wait_for_timeout(100)
         self.assertIn('갤러리 항목이 삭제되었습니다.',dialogs)
         self.assertIn(('/storage/v1/object/project-files',[cover]),self.removed_objects())
+        self.assert_clean()
+
+    def test_failed_comment_save_keeps_the_draft(self):
+        self.setup_page();self.gallery_rows();self.fail_writes.add('comments');self.expected_status.add('403');self.login();dialogs=[]
+        self.page.on('dialog',lambda dialog:(dialogs.append(dialog.message),dialog.accept()))
+        self.page.get_by_role('button',name='📸 갤러리',exact=True).click()
+        self.page.get_by_text('가상 사진첩',exact=True).first.click()
+        box=self.page.get_by_placeholder('댓글을 입력하세요...')
+        box.fill('저장 안 될 댓글')
+        self.page.get_by_role('button',name='등록',exact=True).click()
+        for _ in range(50):
+            if dialogs:break
+            self.page.wait_for_timeout(100)
+        self.assertEqual(dialogs,['댓글을 저장하지 못했습니다. 입력한 내용은 그대로 두었습니다.'])
+        expect(box).to_have_value('저장 안 될 댓글')
         self.assert_clean()
 
 if __name__=='__main__':unittest.main()

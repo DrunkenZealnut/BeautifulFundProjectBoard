@@ -4842,7 +4842,7 @@
                 return () => { live = false; unsubscribe(); window.removeEventListener('focus', revalidate); document.removeEventListener('visibilitychange', revalidate); };
             }, []);
             if (!ready) return <div className="loading" role="status">{localMode ? '사업 자료에 연결하고 있습니다...' : '로그인 상태를 확인하고 있습니다...'}</div>;
-            if (!user) return localMode ? <div role="alert" className="loading">사업 자료에 연결하지 못했습니다. 인터넷 연결과 활성 관리자 설정을 확인해주세요.<br /><button className="btn btn-primary" onClick={() => location.reload()}>다시 연결</button></div> : <LoginPage />;
+            if (!user) return localMode || authClient.unreachable?.() ? <div role="alert" className="loading">{localMode ? '사업 자료에 연결하지 못했습니다. 인터넷 연결과 활성 관리자 설정을 확인해주세요.' : '로그인 상태를 확인하지 못했습니다. 인터넷 연결을 확인해주세요.'}<br /><button className="btn btn-primary" onClick={() => location.reload()}>다시 연결</button></div> : <LoginPage />;
             return <AuthenticatedProjectManagementSystem key={user.id + ':' + user.role} currentUser={user} />;
         }
 
@@ -6178,20 +6178,22 @@
             const addComment = async (parentType, parentId) => {
                 if (!capabilities || currentUser.role === 'viewer') return;
                 if (!newComment.trim()) return;
+                const content = newComment.trim();
                 try {
-                    await supabase.from('comments').insert(commentFields(parentType, parentId, newComment.trim()));
-                    setNewComment('');
-                    await loadComments(parentType, parentId);
-                    logActivity('댓글 작성', parentType, parentId, newComment.trim().slice(0, 50));
-                } catch (err) { void 0; }
+                    // 저장이 확인된 뒤에만 입력란을 비운다 — 실패하면 쓴 내용을 그대로 둔다
+                    await checked(supabase.from('comments').insert(commentFields(parentType, parentId, content)));
+                } catch (err) { alert('댓글을 저장하지 못했습니다. 입력한 내용은 그대로 두었습니다.'); return; }
+                setNewComment('');
+                logActivity('댓글 작성', parentType, parentId, content.slice(0, 50));
+                await loadComments(parentType, parentId);
             };
             const deleteComment = async (commentId, parentType, parentId) => {
                 if (currentUser.role === 'viewer') return;
                 if (!confirm('댓글을 삭제하시겠습니까?')) return;
                 try {
-                    await supabase.from('comments').delete().eq('id', commentId);
+                    await checked(supabase.from('comments').delete().eq('id', commentId));
                     await loadComments(parentType, parentId);
-                } catch (err) { void 0; }
+                } catch (err) { alert('댓글을 삭제하지 못했습니다.'); }
             };
 
             // ── F-03: 프로필 수정 ──────────────────────────────
@@ -8412,12 +8414,15 @@
                 const handleAdd = async () => {
                     if (!capabilities || currentUser.role === 'viewer') return;
                     if (!newCmt.trim()) return;
+                    const content = newCmt.trim();
+                    let inserted;
                     try {
-                        const { data: inserted } = await supabase.from('comments').insert([commentFields(parentType, parentId, newCmt.trim())]).select();
-                        if (inserted) setCmts(prev => [...prev, ...inserted]);
-                        setNewCmt('');
-                        logActivity('댓글 작성', parentType, parentId, newCmt.trim().slice(0, 50));
-                    } catch (err) { void 0; }
+                        // 저장이 확인된 뒤에만 입력란을 비운다 — 실패하면 쓴 내용을 그대로 둔다
+                        inserted = await checked(supabase.from('comments').insert([commentFields(parentType, parentId, content)]).select());
+                    } catch (err) { alert('댓글을 저장하지 못했습니다. 입력한 내용은 그대로 두었습니다.'); return; }
+                    setCmts(prev => [...prev, ...(inserted || [])]);
+                    setNewCmt('');
+                    logActivity('댓글 작성', parentType, parentId, content.slice(0, 50));
                 };
 
                 const handleEdit = async (id) => {
@@ -8436,7 +8441,8 @@
                 const handleDelete = async (id) => {
                     if (currentUser.role === 'viewer') return;
                     if (!confirm('댓글을 삭제하시겠습니까?')) return;
-                    await supabase.from('comments').delete().eq('id', id);
+                    try { await checked(supabase.from('comments').delete().eq('id', id)); }
+                    catch (err) { alert('댓글을 삭제하지 못했습니다.'); return; }
                     setCmts(prev => prev.filter(c => c.id !== id));
                 };
 
@@ -12518,7 +12524,8 @@
                 return result.profile;
             };
             const openMembership = async user => {
-                if (!requirePermission('users.manage')) return;
+                // 조회는 한 번에 하나만 — 늦게 끝난 조회 결과가 다른 사용자의 배정으로 저장되지 않게
+                if (membershipLoading || !requirePermission('users.manage')) return;
                 setAdminError(''); setAdminSuccess(''); setMembershipLoading(true);
                 setMembershipUser(user); setMembershipProjects([]);
                 try {
@@ -14739,7 +14746,7 @@
                                                 </td>
                                                 <td>
                                                     <div className="admin-actions">
-                                                        <button className="btn btn-secondary btn-sm" onClick={() => openMembership(user)}>사업 배정</button>
+                                                        <button className="btn btn-secondary btn-sm" disabled={membershipLoading} onClick={() => openMembership(user)}>사업 배정</button>
                                                         <button
                                                             className="btn btn-secondary btn-sm"
                                                             onClick={() => startEditUser(user)}

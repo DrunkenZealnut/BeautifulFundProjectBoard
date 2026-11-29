@@ -5,11 +5,15 @@
 })(typeof globalThis!=='undefined'?globalThis:this,function(){
   'use strict';
   const invalidated=()=>Object.assign(new Error('세션이 변경되었습니다.'),{name:'AbortError'});
+  // 4xx는 자격 증명이 무효하다는 응답이다. 상태가 없거나(연결 끊김) 5xx면 일시적 장애로 보고 세션을 지우지 않는다.
+  const rejected=status=>Number(status)>=400&&Number(status)<500;
   function createClient(supabase,fetchImpl=globalThis.fetch.bind(globalThis)){
-    let profile=null,generation=0,scopeGeneration=0,restoreSequence=0;
+    let profile=null,generation=0,scopeGeneration=0,restoreSequence=0,unreachable=false;
     const listeners=new Set(),controllers=new Set();
     try{localStorage.removeItem('bf_user_session');localStorage.removeItem('bf_attendance');}catch{}
     function emit(next){
+      // 같은 프로필을 다시 확인했을 때는 알리지 않는다 — 앱 전체가 다시 그려지면 입력 중인 내용이 사라질 수 있다
+      if(profile&&next&&JSON.stringify(profile)===JSON.stringify(next))return;
       if(profile?.id!==next?.id||profile?.role!==next?.role){generation++;for(const c of controllers)c.abort();}
       profile=next;for(const fn of listeners)fn(next);
     }
@@ -20,19 +24,24 @@
     }
     async function restore(){
       const sequence=++restoreSequence;
+      let definite=false;
       try{
         const session=await supabase.auth.getSession();
-        if(session.error||!session.data?.session){if(sequence===restoreSequence)emit(null);return null;}
+        if(session.error||!session.data?.session){if(sequence===restoreSequence){unreachable=false;emit(null);}return null;}
         const verified=await supabase.auth.getUser();
-        if(verified.error||!verified.data?.user)throw new Error('AUTH_REQUIRED');
+        if(verified.error){definite=rejected(verified.error.status);throw new Error('AUTH_CHECK');}
+        if(!verified.data?.user){definite=true;throw new Error('AUTH_REQUIRED');}
         const result=await supabase.rpc('current_profile');
+        if(result.error){definite=rejected(result.status??result.error.status);throw new Error('AUTH_CHECK');}
         const next=Array.isArray(result.data)?result.data[0]:result.data;
-        if(result.error||!next?.id||!['admin','staff','viewer','participant'].includes(next.role))throw new Error('AUTH_REQUIRED');
+        if(!next?.id||!['admin','staff','viewer','participant'].includes(next.role)){definite=true;throw new Error('AUTH_REQUIRED');}
         if(sequence!==restoreSequence)return null;
-        emit(next);return next;
+        unreachable=false;emit(next);return next;
       }catch{
-        if(sequence===restoreSequence){emit(null);await supabase.auth.signOut({scope:'local'});}
-        return null;
+        if(sequence!==restoreSequence)return null;
+        if(definite){unreachable=false;emit(null);await supabase.auth.signOut({scope:'local'});return null;}
+        // 일시적 장애: 확인된 프로필과 세션은 그대로 두고 다음 재검증(포커스·토큰 갱신)에 맡긴다
+        unreachable=!profile;return profile;
       }
     }
     async function apiFetch(path,options={}){
@@ -50,7 +59,14 @@
           const response=await fetchImpl(path,{...options,headers,signal:controller.signal,cache:'no-store'});
           if(stamp!==generation||scope!==scopeGeneration||controller.signal.aborted)throw invalidated();
           if(response.status!==401)return response;
-          if(attempt===0){const result=await supabase.auth.refreshSession();session=result.error?null:result.data?.session;}
+          if(attempt===0){
+            const result=await supabase.auth.refreshSession();
+            if(result.error){
+              if(rejected(result.error.status)){await logout();return response;}
+              throw new Error('로그인 상태를 갱신하지 못했습니다. 잠시 후 다시 시도해주세요.');
+            }
+            session=result.data?.session;
+          }
           else{await logout();return response;}
         }
       }finally{controllers.delete(controller);options.signal?.removeEventListener('abort',onAbort);}
@@ -75,6 +91,8 @@
         const installed=await supabase.auth.setSession(result.session);if(installed.error)throw new Error('로그인할 수 없습니다.');
         const next=await restore();if(!next)throw new Error('활성 계정 연결을 확인해주세요.');return next;
       },restore,logout,apiFetch,
+      // 처음 확인이 연결 장애로 끝났는지 — 로그인 화면 대신 다시 연결 안내를 보여 준다
+      unreachable(){return unreachable;},
       subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn);},
       updateProfile(fields){return action('profile',{fields});},
       changePassword(currentPassword,newPassword){return action('password',{currentPassword,newPassword});},

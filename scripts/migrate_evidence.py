@@ -114,8 +114,10 @@ def plan_evidence(server,approved_assets=None):
                     project=project_for(row,table,maps)
                     if not project:
                         entry.update(state='blocked',reason='unassigned_or_ambiguous_parent');entries.append(entry);continue
+                    # 원본과 썸네일이 같은 파일 이름이어도 대상이 겹치지 않게 썸네일은 하위 폴더에 둔다
+                    folder='thumbnail/' if column=='thumbnail_path' else ''
                     entry.update(project_id=project,target_bucket='execution-evidence' if table=='documents' else 'project-files',
-                                 target_path=project+'/'+row['id']+'/'+PurePosixPath(path).name)
+                                 target_path=project+'/'+row['id']+'/'+folder+PurePosixPath(path).name)
                     if table=='galleries':
                         entry.update(category=row.get('category'),is_public=row.get('is_public'),execution_id=row.get('execution_id'))
                 if bucket==entry['target_bucket'] and path==entry['target_path']:

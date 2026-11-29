@@ -63,7 +63,7 @@ Auth 생성 후 업무 사용자 연결에 실패하면 새로 만든 Auth 계�
 
 1. `security_inventory.py` 결과의 bf 열·댓글 구조·모든 공개 복제 후보·함수 권한·버킷을 대조한다. 다른 앱 소유를 확인한다. DB와 파일을 복구 가능한 별도 위치에 백업한다.
 2. 아래 로컬 검증을 통과시킨다. 운영 자격증명을 가상 테스트 환경에 넣지 않는다.
-3. `202610070001_auth_prepare.sql`을 적용하고 기존 업무 UUID를 유지해 계정을 Auth에 연결한다. 관리자 실제 로그인과 활성 프로필 조회를 새 API 환경에서 확인한다. `account_operations`의 복구 필요 건을 처리한다.
+3. `202610070001_auth_prepare.sql`을 적용하고 기존 업무 UUID를 유지해 계정을 Auth에 연결한다. 계정 연결 전에 `202611290008_account_change_guard.sql`(마지막 관리자 보호를 저장할 값과 Auth 연결 여부로 검사)도 적용한다. 관리자 실제 로그인과 활성 프로필 조회를 새 API 환경에서 확인한다. `account_operations`의 복구 필요 건을 처리한다.
 4. 직원·열람자·참여자의 `project_members` 배정을 검토한다. NULL project_id는 실제 자료를 확인하여 배정하며 추정하지 않는다. 파일 이관 목록과 공개 사진의 해시·승인자를 검토한다. 공유된 재정 증빙은 공개 사진으로 승인하지 않는다.
 5. 유지보수 구간에 승인한 public 복제 목록을 같은 SQL 세션에 설정하고 `202610070002_access_enforce.sql`, `202610070003_storage_protect.sql`, `202610070004_admin_inspect.sql`, `202610070005_project_members.sql` 순서로 적용한다. 새 앱과 보호된 API를 함께 배포한다. 로컬 CLI에서는 과거 번호 migration 적용에 `--include-all`을 사용한다. 운영은 실제 migration 이력과 대조하여 중복 적용을 피한다.
 6. 비공개 파일의 plan → copy → switch → cleanup을 진행한다. 각 단계의 blocked 항목은 보류한다. 이전 뉴스레터와 외부 공개 자료의 링크를 승인 사진으로 바꾸고, 참조가 남은 원본은 삭제하지 않는다. 일반 다운로드는 인증된 요청을 사용하며 공개 URL 또는 장기간 서명 URL로 우회하지 않는다.
@@ -74,7 +74,7 @@ Auth 생성 후 업무 사용자 연결에 실패하면 새로 만든 Auth 계�
 
 ## 권한 검증 도구
 
-`python3 scripts/verify_access.py --url https://대상.supabase.co --api-url https://격리된미리보기.example --own 배정사업UUID --foreign 타사업UUID --evidence-bucket execution-evidence --evidence-path 사업UUID/자료UUID/파일명`은 기본적으로 읽기 요청만 한다. 키와 각 역할의 유효한 access token을 숨김 입력한다. 계정 비밀번호와 키를 명령줄에 넣지 않는다. 실제 로그인으로 받은 토큰을 사용한다. 만료 토큰의 거부만으로 전체 계정 권한이 검증됐다고 판단하지 않는다.
+`python3 scripts/verify_access.py --url https://대상.supabase.co --api-url https://격리된미리보기.example --own 배정사업UUID --foreign 타사업UUID --evidence-bucket execution-evidence --evidence-path 사업UUID/자료UUID/파일명 --foreign-evidence-bucket execution-evidence --foreign-evidence-path 타사업UUID/자료UUID/파일명`은 기본적으로 읽기 요청만 한다. 타 사업 증빙 경로를 주지 않으면 직원의 타 사업 증빙 거부 검사는 `not_run`으로 남는다. 키와 각 역할의 유효한 access token을 숨김 입력한다. 계정 비밀번호와 키를 명령줄에 넣지 않는다. 실제 로그인으로 받은 토큰을 사용한다. 만료 토큰의 거부만으로 전체 계정 권한이 검증됐다고 판단하지 않는다.
 
 선택적으로 `--session-file /보호된경로/sessions.json`에 0600 권한의 JSON 객체를 전달할 수 있다. 키는 anonymous/admin/staff/viewer/participant/inactive이며 값은 `access_token`, `api_key`다. 이 파일과 파일 이관 manifest는 배포·저장소·스크린샷에 포함하지 않는다. 결과에는 검사명과 pass/fail/not_run만 나온다. 200 응답의 민감 행·열도 실패로 판정한다. 배정 사업/타 사업에는 비교 가능한 가상 또는 승인된 기존 집행이 있어야 한다.
 

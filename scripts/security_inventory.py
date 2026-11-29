@@ -23,7 +23,9 @@ class DbConnection:
         parsed = urlparse(url)
         if parsed.scheme not in ('postgres', 'postgresql') or not parsed.hostname:
             raise ValueError('A PostgreSQL connection is required.')
-        self.env = dict(os.environ, PGHOST=parsed.hostname,
+        # libpq reads PGHOSTADDR, PGSERVICE and similar variables; inherit none so only this URL is used.
+        inherited = {k: v for k, v in os.environ.items() if not k.startswith('PG')}
+        self.env = dict(inherited, PGHOST=parsed.hostname,
                         PGPORT=str(parsed.port or 5432), PGDATABASE=unquote(parsed.path[1:]),
                         PGUSER=unquote(parsed.username or ''),
                         PGPASSWORD=unquote(parsed.password or ''),

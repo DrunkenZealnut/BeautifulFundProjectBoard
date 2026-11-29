@@ -54,3 +54,16 @@ test('new gallery primary image is registered under gallery ID before private up
  assert.equal(saved.image_path,PID+'/'+gid+'/new.png');assert.equal(saved.bucket_id,'project-files');
  assert.equal(state.calls[0],'gallery-metadata');assert.deepEqual(state.calls[1],['upload','project-files',saved.image_path]);
 });
+test('unreadable file registers no metadata row',async()=>{
+ const {sdk,state}=transport();const client=createClient(sdk,'https://local.example');
+ const file={name:'gone.png',size:7,type:'image/png',arrayBuffer:async()=>{throw new Error('NotReadableError');}};
+ await assert.rejects(client.upload('attachments',{board_id:'board'},file,PID),/읽지 못했습니다/);
+ assert.equal(state.rows.length,0);assert.equal(state.calls.length,0);
+});
+test('failed conflict comparison keeps the registered record for retry',async()=>{
+ const {sdk,state}=transport();const client=createClient(sdk,'https://local.example');
+ const file=new Blob(['virtual']);file.name='photo.png';
+ sdk.storage.from=bucket=>({upload:async()=>({error:{statusCode:'409',message:'exists'}}),download:async()=>({error:{message:'temporary'}})});
+ let failure;try{await client.upload('documents',{execution_id:'exec'},file,PID);}catch(error){failure=error;}
+ assert.ok(failure?.record?.id);assert.equal(state.rows.length,1);assert.equal(failure.record.id,state.rows[0].id);
+});

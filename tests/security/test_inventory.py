@@ -1,7 +1,9 @@
 """Catch missing core columns, mistaken legacy scope and sensitive inventory output."""
 import json
+import os
 import unittest
-from scripts.security_inventory import inventory, validate_inventory
+from unittest.mock import patch
+from scripts.security_inventory import DbConnection, inventory, validate_inventory
 
 
 class MetadataConnection:
@@ -22,6 +24,15 @@ class MetadataConnection:
 
 
 class InventoryTests(unittest.TestCase):
+    def test_connection_ignores_inherited_libpq_targets(self):
+        inherited = {'PGHOSTADDR': '10.0.0.9', 'PGSERVICE': 'other', 'PGSSLMODE': 'disable', 'PATH': os.environ.get('PATH', '')}
+        with patch.dict(os.environ, inherited, clear=True):
+            env = DbConnection('postgresql://reader@127.0.0.1:56322/postgres').env
+        self.assertNotIn('PGHOSTADDR', env)
+        self.assertNotIn('PGSERVICE', env)
+        self.assertNotIn('PGSSLMODE', env)
+        self.assertEqual((env['PGHOST'], env['PGPORT'], env['PATH']), ('127.0.0.1', '56322', inherited['PATH']))
+
     def test_legacy_candidates_do_not_include_other_app(self):
         report = inventory(MetadataConnection())
         self.assertIn('public.users', report['legacy_candidates'])

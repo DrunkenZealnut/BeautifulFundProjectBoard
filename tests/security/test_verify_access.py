@@ -33,6 +33,18 @@ class VerifyAccessTests(unittest.TestCase):
         report=verify_access('http://127.0.0.1:56321',{'inactive':Session('token','public')},{},transport=transport)
         self.assertEqual(report['status'],'fail')
 
+    def test_staff_foreign_evidence_download_must_be_denied(self):
+        def transport(method,url,headers,body):
+            return (200,b'evidence bytes') if '/storage/' in url else (200,[])
+        ids={'own':'p','foreign':'q','evidence_bucket':'execution-evidence','evidence_path':'p/x/own.pdf',
+             'foreign_evidence_bucket':'execution-evidence','foreign_evidence_path':'q/y/foreign.pdf'}
+        report=verify_access('http://127.0.0.1:56321',{'staff':Session('token','public')},ids,transport=transport)
+        self.assertIn({'name':'staff.storage.private','status':'pass'},report['checks'])
+        self.assertIn({'name':'staff.storage.foreign','status':'fail'},report['checks'])
+        ids.pop('foreign_evidence_path')
+        report=verify_access('http://127.0.0.1:56321',{'staff':Session('token','public')},ids,transport=transport)
+        self.assertIn({'name':'staff.storage.foreign','status':'not_run'},report['checks'])
+
     def test_viewer_safe_rpc_checks_field_names_even_null_values(self):
         def transport(method,url,headers,body):
             if url.endswith('current_profile'):return 200,{'id':'x','role':'viewer','is_active':True}

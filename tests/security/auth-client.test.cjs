@@ -63,3 +63,39 @@ test('project scope invalidation discards old project responses without signing 
  client.invalidateScope();release(new Response('old project'));
  await assert.rejects(pending,{name:'AbortError'});assert.equal((await client.restore()).id,'business-1');
 });
+test('transient verification failure keeps the verified session and profile',async()=>{
+  const {supabase,state}=fixture();state.session={access_token:'old'};const profiles=[];
+  const client=createClient(supabase);client.subscribe(p=>profiles.push(p));
+  assert.equal((await client.restore()).id,'business-1');
+  supabase.rpc=async()=>({error:{message:'TypeError: Failed to fetch'},status:0,data:null});
+  assert.equal((await client.restore()).id,'business-1');
+  supabase.auth.getUser=async()=>({error:Object.assign(new Error('fetch failed'),{status:0}),data:{user:null}});
+  assert.equal((await client.restore()).id,'business-1');
+  assert.equal(state.session.access_token,'old');assert.equal(profiles.length,1);assert.equal(client.unreachable(),false);
+});
+test('first check during an outage asks to reconnect instead of signing out',async()=>{
+  const {supabase,state}=fixture();state.session={access_token:'old'};
+  supabase.rpc=async()=>({error:{message:'Service Unavailable'},status:503,data:null});
+  const client=createClient(supabase);
+  assert.equal(await client.restore(),null);assert.equal(client.unreachable(),true);assert.equal(state.session.access_token,'old');
+});
+test('rejected credentials still sign out',async()=>{
+  const {supabase,state}=fixture();state.session={access_token:'old'};const client=createClient(supabase);
+  await client.restore();
+  supabase.auth.getUser=async()=>({error:Object.assign(new Error('invalid JWT'),{status:403}),data:{user:null}});
+  assert.equal(await client.restore(),null);assert.equal(state.session,null);assert.equal(client.unreachable(),false);
+});
+test('temporary refresh failure keeps the session; a rejected refresh signs out',async()=>{
+  const {supabase,state}=fixture();state.session={access_token:'old'};
+  const client=createClient(supabase,async()=>new Response('',{status:401}));await client.restore();
+  supabase.auth.refreshSession=async()=>({error:Object.assign(new Error('fetch failed'),{status:0})});
+  await assert.rejects(client.apiFetch('/api/hwpx'),/갱신하지 못했습니다/);assert.equal(state.session.access_token,'old');
+  supabase.auth.refreshSession=async()=>({error:Object.assign(new Error('Invalid Refresh Token'),{status:400})});
+  assert.equal((await client.apiFetch('/api/hwpx')).status,401);assert.equal(state.session,null);
+});
+test('re-verifying the same profile does not re-render subscribers',async()=>{
+  const {supabase,state}=fixture();state.session={access_token:'old'};const profiles=[];
+  const client=createClient(supabase);client.subscribe(p=>profiles.push(p));
+  await client.restore();await client.restore();assert.equal(profiles.length,1);
+  state.profile={...state.profile,name:'바뀐 이름'};await client.restore();assert.equal(profiles.length,2);
+});
