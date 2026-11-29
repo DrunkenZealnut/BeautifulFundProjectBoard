@@ -4868,6 +4868,9 @@
                 if (!image) return null;
                 try { return await fileClient.preview(image); } catch { return null; }
             };
+            // 새 갤러리의 대표 사진은 첫 사진 첨부와 별도로 갤러리 경로에 한 장 더 저장된다(fileClient.uploadGalleryImage)
+            const separateGalleryCover = item => item?.bucket_id === 'project-files' && !!item.image_path?.startsWith(`${item.project_id}/${item.id}/`);
+            const removeGalleryCover = item => fileClient.remove({ bucket_id: item.bucket_id, file_path: item.image_path });
             const requirePermission = action => { if (can(action)) return true; alert('이 작업을 수행할 권한이 없습니다.'); return false; };
             const [directory, setDirectory] = useState({});
             const [capabilities, setCapabilities] = useState(null);
@@ -9006,6 +9009,22 @@
                 } catch (err) {
                     void 0;
                     alert('파일 삭제에 실패했습니다.');
+                    return;
+                }
+                // 지운 사진이 대표 사진의 원본이면 사본도 지우고, 남은 첫 사진이 대신 보이게 한다(galleryPreview)
+                const item = editingGalleryItem;
+                if (!separateGalleryCover(item) || !att.file_type?.startsWith('image/')
+                    || att.file_path?.split('/').pop() !== item.image_path.split('/').pop()) return;
+                try {
+                    await removeGalleryCover(item);
+                    const rows = await checked(supabase.from('galleries').update({ image_path: 'placeholder' }).eq('id', item.id).select());
+                    const row = { ...item, ...(rows?.[0] || {}), image_path: 'placeholder' };
+                    setEditingGalleryItem(row);
+                    setSelectedGalleryItem(prev => prev?.id === row.id ? { ...prev, ...row } : prev);
+                    setData(prev => ({ ...prev, galleries: prev.galleries.map(g => g.id === row.id ? { ...g, ...row } : g) }));
+                } catch (err) {
+                    void 0;
+                    alert('대표 사진 사본을 정리하지 못했습니다.');
                 }
             };
 
@@ -9027,6 +9046,9 @@
                         for (const attachment of attachments) await fileClient.remove(attachment);
                         await checked(supabase.from('attachments').delete().eq('gallery_id', item.id));
                     }
+                    // 대표 사진 사본도 함께 지운다 — 화면 상태가 오래됐을 수 있어 현재 행으로 판단
+                    const current = (await checked(supabase.from('galleries').select('id, project_id, bucket_id, image_path').eq('id', item.id)))?.[0];
+                    if (separateGalleryCover(current)) await removeGalleryCover(current);
                     const { error } = await supabase.from('galleries').delete().eq('id', item.id);
                     if (error) throw error;
 
@@ -12352,7 +12374,7 @@
                     const attsByGallery = await Promise.all(
                         galleries.map(item =>
                             supabase.from('attachments')
-                                .select('file_path, original_filename')
+                                .select('file_path, original_filename, bucket_id')
                                 .eq('gallery_id', item.id)
                                 .not('file_type', 'eq', 'document')
                                 .then(({ data, error }) => ({ item, atts: data || [], error }))
@@ -12366,9 +12388,7 @@
                         const folder = zipPathPart(item.title, '기타');
                         for (const att of atts) {
                             try {
-                                const { data: blob, error: dlError } = await supabase.storage
-                                    .from(att.bucket_id).download(fileClient.location(att).path);
-                                if (dlError || !blob) throw dlError || new Error('빈 파일');
+                                const blob = await fileClient.download(att);
                                 zip.file(uniqueZipPath(used, folder, zipPathPart(att.original_filename, 'image')), blob);
                                 added += 1;
                             } catch (e) {
@@ -15121,8 +15141,10 @@
 
             const renderContent = () => {
                 if (error) return <div role="alert">{error}</div>;
-                if (!activeProject?.id) return <div role="status">배정된 사업이 없습니다. 관리자에게 사업 배정을 요청해주세요.</div>;
-                if (loading || dataProjectId !== activeProject.id) return <div role="status">사업 자료를 불러오고 있습니다...</div>;
+                // 사업이 하나도 없거나 현재 사업을 지운 뒤에도 관리자는 관리자 화면에서 사업을 만들거나 전환할 수 있어야 한다
+                const projectSetup = !activeProject?.id && currentPage === 'admin' && BF.access.pageAllowed(currentUser, 'admin');
+                if (!activeProject?.id && !projectSetup) return <div role="status">배정된 사업이 없습니다. 관리자에게 사업 배정을 요청해주세요.</div>;
+                if (!projectSetup && (loading || dataProjectId !== activeProject.id)) return <div role="status">사업 자료를 불러오고 있습니다...</div>;
                 if (!BF.access.pageAllowed(currentUser, currentPage)) return <div role="alert">이 화면을 열람할 권한이 없습니다.</div>;
                 if (loading) {
                     return (

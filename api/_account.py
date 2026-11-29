@@ -154,8 +154,9 @@ class AccountService:
                 self.server.request('POST','/rest/v1/account_operations',schema='bf',body={
                     'id':operation_id,'user_id':row['id'],'auth_user_id':row['auth_user_id'],
                     'state':'prepared','operation_kind':'email','context':{'old_email':row['email'],'new_email':fields['email']}})
-                self.server.request('PUT','/auth/v1/admin/users/'+row['auth_user_id'],body={'email':fields['email'],'email_confirm':True})
+                # Set before sending: Auth may apply the change even if the response is lost or times out.
                 auth_changed=True
+                self.server.request('PUT','/auth/v1/admin/users/'+row['auth_user_id'],body={'email':fields['email'],'email_confirm':True})
             updated=self.server.request('POST','/rest/v1/rpc/apply_account_change',schema='bf',
                                          body={'user_uuid':row['id'],'fields':fields})
             committed=True

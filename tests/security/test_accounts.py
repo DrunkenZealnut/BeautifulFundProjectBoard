@@ -182,6 +182,26 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(transport.users[UID]['email'], 'admin@example.test')
         self.assertEqual(transport.auth[AID]['email'], 'admin@example.test')
 
+    def test_lost_auth_email_response_still_restores_auth_email(self):
+        # Auth applied the new email, but its response was lost before the business update.
+        transport = AccountTransport()
+        accounts = AccountService(transport)
+        accounts.link_existing(UID, 'correct-password-87')
+        original, lost = transport.request, []
+        def request(method, path, **kwargs):
+            result = original(method, path, **kwargs)
+            if method == 'PUT' and path.startswith('/auth/v1/admin/users/') and not lost:
+                lost.append(path)
+                raise ServiceError(504)
+            return result
+        transport.request = request
+        with self.assertRaises(AccountError):
+            accounts.update_user(UID, {'email':'new@example.test'})
+        self.assertEqual(transport.users[UID]['email'], 'admin@example.test')
+        self.assertEqual(transport.auth[AID]['email'], 'admin@example.test')
+        op = next(o for o in transport.operations.values() if o.get('operation_kind') == 'email')
+        self.assertEqual(op['state'], 'rolled_back')
+
     def test_update_rejects_auth_mapping_and_combined_password_change(self):
         for fields in [{'auth_user_id':AID}, {'name':'New','password':'new-password-87'}]:
             with self.assertRaises(AccountError):

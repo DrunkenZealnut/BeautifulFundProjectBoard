@@ -28,7 +28,7 @@ class AuthBrowserTests(unittest.TestCase):
         cls.playwright=sync_playwright().start();cls.browser=cls.playwright.chromium.launch(headless=True)
     @classmethod
     def tearDownClass(cls):cls.browser.close();cls.playwright.stop()
-    def setup_page(self,width=1440,role='admin',inactive=False,forged=False,local=False):
+    def setup_page(self,width=1440,role='admin',inactive=False,forged=False,local=False,extra_init=''):
         self.context=self.browser.new_context(viewport={'width':width,'height':900 if width>400 else 844},service_workers='block')
         self.addCleanup(self.context.close)
         self.page=self.context.new_page();self.errors=[];self.external=[];self.calls=[]
@@ -41,6 +41,7 @@ class AuthBrowserTests(unittest.TestCase):
         self.session=dict(access_token=token(),refresh_token='virtual-refresh',expires_in=3600,token_type='bearer',user={'id':AID,'email':'virtual@example.test','aud':'authenticated','role':'authenticated'})
         init="window.BF_LOCAL_CONFIG={supabaseUrl:'"+(ORIGIN if local else DB)+"',supabaseKey:'local-test-anon-key',autoLogin:"+('true' if local else 'false')+"};"
         if forged:init+="localStorage.setItem('bf_user_session',JSON.stringify({id:'forged',role:'admin',expiresAt:9999999999999}));"
+        init+=extra_init
         self.page.add_init_script(init)
         self.page.route('**/*',self.route)
         self.page.goto(ORIGIN+'/index.html')
@@ -53,7 +54,8 @@ class AuthBrowserTests(unittest.TestCase):
             route.fulfill(status=200,content_type='application/javascript',body='');return
         if parsed.netloc=='127.0.0.1:56321' or parsed.path.startswith(('/rest/','/storage/')):
             if parsed.path.startswith('/storage/'):
-                self.calls.append((parsed.path,request.method,None,request.headers))
+                # Uploads are binary; only the JSON body of a removal is recorded.
+                self.calls.append((parsed.path,request.method,request.post_data if request.method=='DELETE' else None,request.headers))
                 if request.method=='GET':
                     if parsed.path.endswith('.png'):
                         from base64 import b64decode
@@ -81,7 +83,11 @@ class AuthBrowserTests(unittest.TestCase):
                     body=json.loads(request.post_data or '{}')
                     for row in filtered:row.update(body)
                     value=filtered
-                else:value=filtered
+                else:
+                    # Return only selected columns like PostgREST so a missing column reaches the app.
+                    value=filtered;columns=query.get('select',['*'])[0]
+                    if not any(mark in columns for mark in '*(:'):
+                        keep=columns.split(',');value=[{key:row[key] for key in keep if key in row} for row in filtered]
             singular='application/vnd.pgrst.object+json' in request.headers.get('accept','')
             if singular and isinstance(value,list):value=value[0] if value else None
             route.fulfill(status=200,json=value,headers={'Access-Control-Allow-Origin':ORIGIN,'Access-Control-Allow-Headers':'*','content-range':'0-0/0'});return
@@ -272,6 +278,61 @@ class AuthBrowserTests(unittest.TestCase):
         self.setup_page(local=True,inactive=True)
         expect(self.page.get_by_role('button',name='다시 연결',exact=True)).to_be_visible(timeout=15000)
         self.assertEqual(self.page.get_by_placeholder('아이디를 입력하세요').count(),0)
+        self.assert_clean()
+
+    def test_admin_without_project_can_open_project_management(self):
+        self.setup_page();self.rows['projects']=[];self.login()
+        expect(self.page.get_by_text('배정된 사업이 없습니다',exact=False)).to_be_visible()
+        self.page.get_by_role('button',name='⚙️ 관리자',exact=True).click()
+        self.page.get_by_role('button',name='📂 프로젝트 관리',exact=True).click()
+        expect(self.page.get_by_text('등록된 프로젝트가 없습니다.',exact=True)).to_be_visible()
+        self.assert_clean()
+
+    def gallery_rows(self,cover=False):
+        gid='50000000-0000-0000-0000-000000000001';aid='60000000-0000-0000-0000-000000000001'
+        self.rows['galleries']=[dict(id=gid,project_id=PID,title='가상 사진첩',category='현장사진',created_at='2026-10-07T00:00:00Z',
+                                     bucket_id='project-files' if cover else 'attachments',image_path=PID+'/'+gid+'/photo.png' if cover else 'placeholder')]
+        self.rows['attachments']=[dict(id=aid,gallery_id=gid,bucket_id='project-files',file_path=PID+'/'+aid+'/photo.png',
+                                       original_filename='photo.png',file_type='image/png',file_size=68,created_at='2026-10-07T00:00:00Z')]
+        return gid,aid
+
+    def test_gallery_zip_downloads_private_photos(self):
+        self.setup_page(extra_init="window.__zipped=[];window.JSZip=class{file(path){window.__zipped.push(path)}async generateAsync(){return new Blob(['zip'])}};")
+        self.gallery_rows();self.login();dialogs=[]
+        self.page.on('dialog',lambda dialog:(dialogs.append(dialog.message),dialog.accept()))
+        self.page.get_by_role('button',name='📸 갤러리',exact=True).click()
+        self.page.get_by_role('button',name='📦 전체 다운로드',exact=True).click()
+        expect(self.page.get_by_role('button',name='📦 전체 다운로드',exact=True)).to_be_enabled()
+        self.assertEqual(dialogs,[])
+        zipped=self.page.evaluate('window.__zipped')
+        self.assertEqual(len(zipped),1);self.assertTrue(zipped[0].endswith('photo.png'))
+        self.assert_clean()
+
+    def removed_objects(self):
+        return [(path,json.loads(body)['prefixes']) for path,method,body,_ in self.calls if path.startswith('/storage/') and method=='DELETE']
+
+    def test_deleting_cover_attachment_or_gallery_removes_separate_cover(self):
+        self.setup_page();gid,aid=self.gallery_rows(cover=True);self.login();dialogs=[]
+        self.page.on('dialog',lambda dialog:(dialogs.append(dialog.message),dialog.accept()))
+        self.page.get_by_role('button',name='📸 갤러리',exact=True).click()
+        self.page.get_by_text('가상 사진첩',exact=True).first.click()
+        self.page.get_by_role('button',name='✏️ 수정',exact=True).click()
+        self.page.get_by_alt_text('photo.png').locator('xpath=..').get_by_role('button',name='×').click()
+        expect(self.page.get_by_text('📎 기존 첨부파일',exact=False)).to_have_count(0)
+        cover=PID+'/'+gid+'/photo.png'
+        self.assertIn(('/storage/v1/object/project-files',[PID+'/'+aid+'/photo.png']),self.removed_objects())
+        self.assertIn(('/storage/v1/object/project-files',[cover]),self.removed_objects())
+        self.assertEqual(self.rows['galleries'][0]['image_path'],'placeholder')
+        # A gallery deleted with its separate cover copy leaves no private photo behind.
+        self.calls.clear();self.rows['galleries'][0].update(image_path=cover,bucket_id='project-files')
+        self.page.get_by_role('button',name='📸 갤러리',exact=True).click()
+        self.page.get_by_text('가상 사진첩',exact=True).first.click()
+        self.page.get_by_role('button',name='🗑️ 삭제',exact=True).click()
+        for _ in range(50):
+            if '갤러리 항목이 삭제되었습니다.' in dialogs:break
+            self.page.wait_for_timeout(100)
+        self.assertIn('갤러리 항목이 삭제되었습니다.',dialogs)
+        self.assertIn(('/storage/v1/object/project-files',[cover]),self.removed_objects())
         self.assert_clean()
 
 if __name__=='__main__':unittest.main()
