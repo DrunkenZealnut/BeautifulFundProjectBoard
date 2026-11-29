@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import secrets
 import sys
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 from urllib.request import Request
@@ -35,12 +36,11 @@ FORWARD=('Accept','Content-Type','Prefer','Range','Range-Unit','x-upsert')
 class Upstream(SupabaseServer):
     def ensure_private_bucket(self,bucket):
         if bucket not in ('execution-evidence','project-files','organization-private'):raise AuthError(403,'FORBIDDEN')
-        try:
-            existing=self.request('GET','/storage/v1/bucket/'+bucket)
-            if existing.get('public') is not False:raise AuthError(403,'FORBIDDEN')
-        except ServiceError as error:
-            if error.status!=404:raise
+        # 버킷 목록에서 찾는다 — Storage는 없는 버킷 조회에 404가 아니라 400을 돌려주기도 한다
+        existing=next((row for row in self.request('GET','/storage/v1/bucket') or [] if isinstance(row,dict) and row.get('id')==bucket),None)
+        if existing is None:
             self.request('POST','/storage/v1/bucket',body={'id':bucket,'name':bucket,'public':False})
+        elif existing.get('public') is not False:raise AuthError(403,'FORBIDDEN')
 
     def relay(self,method,path,data,headers,schema=None):
         outgoing={name:headers[name] for name in FORWARD if headers.get(name)}
@@ -51,7 +51,7 @@ class Upstream(SupabaseServer):
                 return response.status,dict(response.headers),response.read()
         except HTTPError as error:
             with error:return error.code,dict(error.headers),error.read(1024*1024)
-        except (URLError,OSError,TimeoutError):raise ServiceError() from None
+        except (URLError,OSError,TimeoutError,HTTPException):raise ServiceError() from None
 
 
 def create_server(root,remote,user_id,port=8765):

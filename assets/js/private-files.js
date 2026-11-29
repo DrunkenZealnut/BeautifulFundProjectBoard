@@ -63,6 +63,8 @@
    if(!['documents','attachments'].includes(table)||!/^[-a-f0-9]{36}$/i.test(projectId||''))throw new Error('사업 배정 확인이 필요합니다.');
    // 읽을 수 없는 파일이면 자료를 등록하지 않는다 — 파일 없는 행이 남지 않게
    const fingerprint=await fingerprintOf(file).catch(()=>{throw new Error('파일을 읽지 못했습니다. 파일을 다시 선택해주세요.');});
+   // 읽는 동안 로그아웃·사업 전환으로 종료됐으면 자료를 등록하지 않는다
+   if(disposed)throw Object.assign(new Error('세션이 종료되었습니다.'),{name:'AbortError'});
    const id=crypto.randomUUID(),name=(file.name||'file').replace(/[^a-zA-Z0-9가-힣._-]/g,'_');
    const record={...metadata,id,bucket_id:table==='documents'?'execution-evidence':'project-files',file_path:projectId+'/'+id+'/'+name,file_size:file.size};
    const result=await supabase.from(table).insert(record).select().single();
@@ -73,6 +75,7 @@
    if(disposed)throw Object.assign(new Error('세션이 종료되었습니다.'),{name:'AbortError'});
    if(!/^[-a-f0-9]{36}$/i.test(gallery.id||'')||!/^[-a-f0-9]{36}$/i.test(gallery.project_id||'')||!file.type?.startsWith('image/'))throw new Error('사업 사진과 배정을 확인해주세요.');
    const fingerprint=await fingerprintOf(file).catch(()=>{throw new Error('사진 파일을 읽지 못했습니다. 파일을 다시 선택해주세요.');});
+   if(disposed)throw Object.assign(new Error('세션이 종료되었습니다.'),{name:'AbortError'});
    const name=(file.name||'photo').replace(/[^a-zA-Z0-9가-힣._-]/g,'_');
    const metadata={bucket_id:'project-files',image_path:gallery.project_id+'/'+gallery.id+'/'+name};
    const result=await supabase.from('galleries').update(metadata).eq('id',gallery.id).select().single();

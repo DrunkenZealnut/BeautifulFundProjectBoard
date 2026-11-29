@@ -152,7 +152,9 @@ class PrivateBucketTests(unittest.TestCase):
         remote=Upstream('https://virtual.supabase.co','PRIVATE')
         def request(method,path,**options):
             calls.append((method,path,options))
-            if method=='GET':raise ServiceError(404)
+            # Storage may answer a missing bucket with HTTP 400; the bucket list avoids that ambiguity.
+            if method=='GET' and path=='/storage/v1/bucket':return [{'id':'attachments','public':True}]
+            if method=='GET':raise ServiceError(400)
             return {'id':'project-files','public':False}
         remote.request=request
         remote.ensure_private_bucket('project-files')
@@ -162,5 +164,5 @@ class PrivateBucketTests(unittest.TestCase):
         from scripts.local_app import Upstream
         from api._auth import AuthError
         remote=Upstream('https://virtual.supabase.co','PRIVATE')
-        remote.request=lambda *args,**kwargs: {'id':'project-files','public':True}
+        remote.request=lambda *args,**kwargs: [{'id':'project-files','public':True}]
         with self.assertRaises(AuthError):remote.ensure_private_bucket('project-files')

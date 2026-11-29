@@ -67,3 +67,12 @@ test('failed conflict comparison keeps the registered record for retry',async()=
  let failure;try{await client.upload('documents',{execution_id:'exec'},file,PID);}catch(error){failure=error;}
  assert.ok(failure?.record?.id);assert.equal(state.rows.length,1);assert.equal(failure.record.id,state.rows[0].id);
 });
+test('logout while a file is being read registers nothing',async()=>{
+ const {sdk,state}=transport();const client=createClient(sdk,'https://local.example');let release;
+ const file={name:'slow.png',size:7,type:'image/png',arrayBuffer:()=>new Promise(r=>release=r)};
+ const pending=client.upload('attachments',{board_id:'board'},file,PID);
+ await new Promise(r=>setImmediate(r));client.dispose();release(new TextEncoder().encode('virtual').buffer);
+ await assert.rejects(pending,{name:'AbortError'});assert.equal(state.rows.length,0);assert.equal(state.calls.length,0);
+ const gallery=client.uploadGalleryImage({id:'50000000-0000-0000-0000-000000000001',project_id:PID},{name:'g.png',size:1,type:'image/png',arrayBuffer:async()=>new ArrayBuffer(1)});
+ await assert.rejects(gallery,{name:'AbortError'});assert.equal(state.calls.length,0);
+});

@@ -1,4 +1,5 @@
 """Small server-only Supabase REST client; credentials never enter exception messages."""
+from http.client import HTTPException
 import json
 import os
 import mimetypes
@@ -48,7 +49,8 @@ class SupabaseServer:
                 return json.loads(payload) if payload else {}
         except HTTPError as exc:
             raise ServiceError(exc.code) from None
-        except (URLError, TimeoutError, OSError, ValueError):
+        except (URLError, TimeoutError, OSError, ValueError, HTTPException):
+            # HTTPException covers a body cut off mid-read (IncompleteRead); callers compensate on ServiceError.
             raise ServiceError() from None
 
     def _storage_bytes(self,method,bucket,path,data=None):
@@ -66,7 +68,7 @@ class SupabaseServer:
             except (ValueError,OSError):pass
             exc.close()
             raise ServiceError(status) from None
-        except (URLError,TimeoutError,OSError):raise ServiceError() from None
+        except (URLError,TimeoutError,OSError,HTTPException):raise ServiceError() from None
 
     def download(self,bucket,path):
         return self._storage_bytes('GET',bucket,path)

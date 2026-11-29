@@ -13,6 +13,20 @@ from test_evidence_migration import EvidenceTransport,PID
 from scripts.migrate_evidence import resume_manifest,plan_evidence
 
 class FinalReviewTests(unittest.TestCase):
+    def test_truncated_supabase_response_is_a_service_error(self):
+        # A body cut off mid-read must reach the callers' ServiceError compensation paths.
+        import http.client
+        from unittest.mock import Mock
+        from api._supabase import SupabaseServer
+        class Truncated:
+            def __enter__(self):return self
+            def __exit__(self,*args):return False
+            def read(self,*args):raise http.client.IncompleteRead(b'partial',10)
+        server=SupabaseServer('https://virtual.supabase.co','PRIVATE')
+        server.opener=Mock();server.opener.open=Mock(return_value=Truncated())
+        with self.assertRaises(ServiceError):server.request('PUT','/auth/v1/admin/users/x',body={})
+        with self.assertRaises(ServiceError):server.download('project-files','p/x.png')
+
     def test_auth_commit_then_lost_response_is_recoverable(self):
         for created in (False,True):
             server=AccountTransport();original=server.request
