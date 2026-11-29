@@ -1,6 +1,7 @@
 """Exercise real app/SDK with only virtual local API and DB responses."""
 import base64
 import json
+import re
 from pathlib import Path
 import sys
 import time
@@ -39,6 +40,7 @@ class AuthBrowserTests(unittest.TestCase):
         self.admin_failure=False;self.admin_calls=[];self.fail_writes=set()
         # Statuses a test injects on purpose; the browser logs them as resource errors.
         self.expected_status={'503'} if local and inactive else set()
+        self.capabilities={'comment_shape':'typed_parent','comment_author_name':False}
         self.rows={'users':[dict(self.profile,is_active=True),dict(id='10000000-0000-0000-0000-000000000002',username='virtual-staff',name='가상 직원',email='staff@example.test',role='staff',is_active=True)],'projects':[dict(id=PID,name='가상 사업',organization='가상 기관',year=2026,is_active=True)]}
         self.session=dict(access_token=token(),refresh_token='virtual-refresh',expires_in=3600,token_type='bearer',user={'id':AID,'email':'virtual@example.test','aud':'authenticated','role':'authenticated'})
         init="window.BF_LOCAL_CONFIG={supabaseUrl:'"+(ORIGIN if local else DB)+"',supabaseKey:'local-test-anon-key',autoLogin:"+('true' if local else 'false')+(",localKey:'virtual-local-key'" if local else '')+"};"
@@ -72,7 +74,7 @@ class AuthBrowserTests(unittest.TestCase):
             if parsed.path.startswith('/auth/v1/'):
                 value=self.session if parsed.path.endswith('/token') else self.session['user']
             elif parsed.path=='/rest/v1/rpc/current_profile':value=None if self.inactive else self.profile
-            elif parsed.path=='/rest/v1/rpc/app_capabilities':value={'comment_shape':'typed_parent','comment_author_name':False}
+            elif parsed.path=='/rest/v1/rpc/app_capabilities':value=self.capabilities
             elif parsed.path=='/rest/v1/rpc/execution_summaries':value=[dict(id='30000000-0000-0000-0000-000000000001',project_id=PID,execution_date='2026-10-01',budget_item_name='가상 항목',amount=12000,status='pending',recipient='PRIVATE_PAYEE',description='PRIVATE_DESCRIPTION',notes='PRIVATE_NOTES')]
             else:
                 table=parsed.path.rsplit('/',1)[-1];values=self.rows.setdefault(table,[])
@@ -254,11 +256,51 @@ class AuthBrowserTests(unittest.TestCase):
         self.assertNotEqual(self.rows['galleries'][0]['image_path'],'placeholder')
         for table in ['schedules','boards','galleries','budget_executions']:
             self.assertEqual(self.rows[table][0]['project_id'],PID)
+        # Without the F-18 columns the app must not send them (insert would fail upstream).
+        self.assertNotIn('income_type',self.rows['budget_executions'][0])
+        self.assertEqual(self.page.get_by_text('🧾 세금·공제 (원천징수)').count(),0)
         uploads=[path for path,method,*_ in self.calls if method=='POST' and path.startswith('/storage/')]
         self.assertTrue(any('/execution-evidence/'+PID+'/' in path for path in uploads))
         self.assertTrue(any('/project-files/'+PID+'/' in path for path in uploads));self.assert_clean()
 
 
+    def field(self,label):
+        return self.page.locator('.form-group').filter(has=self.page.locator('label',has_text=re.compile('^'+re.escape(label)+'$')))
+    def test_admin_records_withholding_tax_with_guide_and_tax_evidence(self):
+        self.setup_page();self.capabilities['execution_tax']=True;self.login();self.page.on('dialog',lambda dialog:dialog.accept())
+        self.page.get_by_role('button',name='💰 예산관리',exact=True).click()
+        self.page.get_by_role('button',name='📝 집행등록',exact=True).click()
+        self.field('예산 분류').locator('select').select_option(index=1)
+        self.field('예산 항목').locator('select').select_option(index=1)
+        self.page.get_by_placeholder('금액 입력',exact=True).fill('182400')
+        self.field('결제 방법').locator('select').select_option(label='계좌이체')
+        self.page.get_by_placeholder('집행 내용 상세 설명',exact=True).fill('가상 강사비')
+        panel=self.page.get_by_role('button',name=re.compile('세금·공제'))
+        if panel.get_attribute('aria-expanded')!='true':panel.click()
+        expect(self.page.get_by_text('강사비·자문비·인건비처럼',exact=False)).to_be_visible()
+        self.field('소득 종류').locator('select').select_option('other')
+        self.field('지급총액 (세전)').locator('input').fill('200000')
+        self.page.get_by_role('button',name='🧮 자동 계산',exact=True).click()
+        expect(self.field('소득세').locator('input')).to_have_value('16,000')
+        expect(self.field('지방소득세').locator('input')).to_have_value('1,600')
+        expect(self.page.get_by_text('실지급액 182,400원',exact=False)).to_be_visible()
+        expect(self.page.get_by_text('집행 금액이 실지급액입니다',exact=False)).to_be_visible()
+        expect(self.page.get_by_text('지급액의 8.8%',exact=False)).to_be_visible()
+        expect(self.page.get_by_text('📄 원천세 납부영수증 (국세·지방세)',exact=True)).to_be_visible()
+        expect(self.page.get_by_role('button',name='❓ 자세한 안내',exact=True)).to_be_visible()
+        self.page.get_by_role('button',name='💾 등록하기',exact=True).click()
+        row=self.rows['budget_executions'][-1]
+        self.assertEqual({k:row[k] for k in ('amount','income_type','gross_amount','income_tax','local_tax','insurance_employee','work_days')},
+                         {'amount':182400,'income_type':'other','gross_amount':200000,'income_tax':16000,'local_tax':1600,'insurance_employee':None,'work_days':None})
+        self.page.get_by_role('button',name='📋 집행내역',exact=True).click()
+        expect(self.page.get_by_text('🧾 기타소득 (일시 강의·자문·원고)',exact=True)).to_be_visible()
+        expect(self.page.get_by_text('📄 원천징수이행상황신고서',exact=True)).to_be_visible()
+        self.page.get_by_role('button',name='✏️ 수정',exact=True).first.click()
+        self.field('소득 종류').locator('select').select_option('')
+        self.page.get_by_role('button',name='저장',exact=True).click()
+        expect(self.page.get_by_text('수정되었습니다.',exact=True)).to_be_visible()
+        self.assertIsNone(row['income_type']);self.assertIsNone(row['income_tax'])
+        self.assert_clean()
 
     def test_local_desktop_opens_dashboard_without_login(self):
         self.setup_page(local=True)

@@ -117,9 +117,9 @@ To add a new themed template: add an entry to `NL_THEMES` with the required rend
 Local-only workspace, independent of `index.html`. Source docs in `data/` (git-ignored, contains PII) are distilled into `content/kb/` — `facts.yaml` is the **single source of truth** for every number, date, and name (baseline: 2026-08-23 사업변경신청서 "변경 후"); the `01`~`08` markdown files are narrative context. `facts.deprecated` lists pre-change figures (캠페인 30회, 청소년참견위원회…) and `facts.forbidden` the foundation's wording rules ('후원'→'지원', '아름다운재단' no space) — `promo.py check` fails any output containing them.
 
 - `/promo brief|draft|visual|render|doc|check|kb-sync|status` — skill in `.claude/skills/promo/`; workflow and rules in its `SKILL.md` + `references/`
-- `content/tools/promo.py` — single CLI: `fill` (slot YAML → HTML via mini-mustache, warns on `promo-slots` length limits), `render` (Playwright Chromium → PNG @2x / A4 PDF + preview), `check` (R1 PII · R2 deprecated/forbidden · R3 credit_line · R4 amounts · R5 dates · R6 org name · R7 empty slots), `index`, `kb-extract`, `selftest [--render]` (check 민감도 픽스처 + 렌더 재현성)
+- `content/tools/promo.py` — single CLI: `fill` (slot YAML → HTML via mini-mustache, warns on `promo-slots` length limits), `render` (Playwright Chromium → PNG @2x / A4 PDF + preview, `promo-motion` 템플릿은 크기별 MP4 + 대표 이미지 — ffmpeg), `check` (R1 PII · R2 deprecated/forbidden · R3 credit_line · R4 amounts · R5 dates · R6 org name · R7 empty slots), `index`, `kb-extract`, `selftest [--render]` (check 민감도 픽스처 + 렌더 재현성)
 - `content/tools/md2hwpx.py` — markdown subset → section0.xml → hwpx skill `build_hwpx.py`/`validate.py` (proposal/report/gonmun/base styles)
-- Templates: `content/templates/visual/*.html` (6: card-square, card-portrait, og-banner, poster-a4, leaflet-3fold, notice-a4 — each declares `promo-size`/`promo-print`/`promo-slots` meta) and `content/templates/docs/*.md` (6 skeletons)
+- Templates: `content/templates/visual/*.html` (7: card-square, card-portrait, og-banner, poster-a4, leaflet-3fold, notice-a4, motion-event — each declares `promo-size`/`promo-print`/`promo-slots` meta; motion-event adds `promo-motion`/`promo-poster` and renders 9:16 + 1:1 MP4 from CSS keyframes) and `content/templates/docs/*.md` (6 skeletons)
 - `content/brand/tokens.css` must stay in sync with `NL_THEMES.community` in `index.html` (`#0b98ff`/`#f9e450`/`#131313`); Pretendard Variable (OFL) is vendored in `content/brand/fonts/`
 - Outputs: `content/out/<YYYY-MM-DD-슬러그>/{brief.md, draft.md, visual/, final/, check-report.md}`; `content/out/INDEX.md` is generated — never hand-edit
 - Runtime: `content/.venv` (playwright, pyyaml, lxml, pdfplumber). Rebuild with `python3 -m venv content/.venv && content/.venv/bin/pip install -r content/tools/requirements.txt && content/.venv/bin/playwright install chromium`
@@ -185,6 +185,16 @@ HWPX templates in `api/hwpxskill_templates/{base,gonmun,report,minutes,proposal}
 - 예산관리 「🔗 거래처 규칙」 탭(`budgetTab === 'rules'`): 규칙 CRUD + `computeRuleSuggestions`(같은 수취인 2건↑, 최빈 항목 80%↑, 규칙 미적용; 최상위 `useMemo` `ruleSuggestions`) 일괄 저장
 - 2·3차(세금계산서 파서·기존 건 매칭·영수증 OCR)는 설계서 `docs/02-design/features/증빙-예산항목-자동배정.design.md` §9 참조
 
+### 집행 세금·공제 입력 (F-18)
+
+`bf.budget_executions`의 null 허용 열 `income_type`(`earned`/`daily`/`other`/`business`)·`gross_amount`·`income_tax`·`local_tax`·`insurance_employee`·`work_days` (`supabase/migrations/202610250007_execution_tax.sql`). 설계: `docs/02-design/features/F-18-집행-세금-입력.design.md`.
+
+- 계산·검증·증빙·안내 규칙은 `assets/js/execution-tax.js`(`BF.tax`) 하나로 — `calculate`(기타 8%·사업 3%·일용 (일당−15만)×2.7%, 10원 미만 절사, 근로는 간이세액표 직접 입력), `summarize`(실지급액·확인할 점), `documents`(세금 증빙), `toColumns`(빈 소득 종류 = 세금 열 전부 null). 테스트 `tests/security/execution-tax.test.cjs`. 「원천징수계산」 탭·회계가이드 계산기도 같은 10원 절사
+- `amount`는 통장 출금액 그대로 — `gross_amount`와 따로 둔다. 원천세를 운영통장으로 옮긴 이체는 별도 집행
+- 기능 플래그 `capabilities.execution_tax`(로컬 서버는 PostgREST 정의, 운영 RPC는 `information_schema`). 꺼져 있으면 패널·요약·엑셀 열을 그리지 않고 insert/update에 세금 열을 보내지 않는다 — 열 없는 DB에 보내면 저장이 실패한다
+- 화면: 모듈 수준 `TaxFields`(집행등록·수정)·`TaxSummary`(집행내역). 필요 증빙·미비 건수는 `withTaxDocs`. 입금확인증 수수료 후속 건은 세금 열을 비운다. 일괄등록은 세금을 받지 않는다
+- 「❓ 자세한 안내」는 `helpBus.openAt('<slug>')` — `check_manual.py` M2가 `go('…')`와 함께 검사하고, M1은 index.html이 불러오는 `assets/js` 모듈의 문구도 화면 문구로 인정한다
+
 ### Authentication
 - SHA-256 hashed password check against `users` table (client-side, no Supabase Auth)
 - Session in `localStorage` (`bf_user_session`), 24h expiry
@@ -199,6 +209,7 @@ Gross > 125,000원 → 소득세 8% + 지방소득세 0.8% (소득세의 10%)
 Gross ≤ 125,000원 → 면세
 Net = Gross - incomeTax - localTax
 ```
+기타소득 기준이다. 세액은 10원 미만 절사. 근로·일용근로·사업소득은 F-18(`BF.tax`) 참조.
 
 ### Budget Hierarchy
 Category (사업비/운영비) → Subcategory → Line Item → Executions
@@ -260,6 +271,7 @@ bkit PDCA workflow: `01-plan/features/*.plan.md` → `02-design/features/*.desig
 | `api/hwpxfill_templates/` | Placeholder-preprocessed HWPX form templates (generated, do not hand-edit) |
 | `templates/` | 재단 서식 원본 (무수정 보존) |
 | `scripts/preprocess_templates.py` | templates/ → hwpxfill_templates/ 전처리 (재실행 가능) |
+| `assets/js/execution-tax.js` | 집행 세금·공제 계산·증빙·안내 규칙 `BF.tax` (F-18) |
 | `scripts/check_manual.py` | 사용 매뉴얼 검사 — 화면 라벨·앵커·도움말 맥락·개인정보 (F-17) |
 | `docs/manual/관리시스템.md` | 관리시스템 사용 매뉴얼 — 앱 「❓ 도움말」이 그대로 렌더 (F-17) |
 | `vercel.json` | Deployment config + security headers |
@@ -273,7 +285,7 @@ bkit PDCA workflow: `01-plan/features/*.plan.md` → `02-design/features/*.desig
 | `.claude/skills/promo/` | `/promo` skill — 홍보물·문서 생성 워크플로 |
 | `data/` | 사업 원천 문서 (신청서·사업계획·예산·변경신청서·수행가이드). git-ignored, read-only |
 | `content/kb/` | 정제된 지식베이스 — `facts.yaml` (단일 진실 원천, v2) + `01`~`10` md (09 실적·10 교훈은 `/kihoek learn`만 갱신) + `kb-index.yaml`(생성물)·`kb-select.yaml`·`unit-map.yaml` |
-| `content/templates/` | `visual/` HTML 템플릿 6종, `docs/` 문서 골격 9종 (사업계획·공모신청서·아이디어보드 = `/kihoek`) |
+| `content/templates/` | `visual/` HTML 템플릿 7종(모션 1 포함), `docs/` 문서 골격 9종 (사업계획·공모신청서·아이디어보드 = `/kihoek`) |
 | `content/tools/` | `promo.py` (fill/render/check/index/kb-extract/kb-index/kb-select/kb-outline/exec-summary/doc-stamp/selftest), `md2hwpx.py` |
 | `content/brand/` | `tokens.css`, Pretendard font, `logo/` (user-supplied) |
 | `content/out/` | 산출물 (git-ignored), `INDEX.md` generated |
