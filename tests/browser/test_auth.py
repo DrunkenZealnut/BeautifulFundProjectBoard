@@ -35,13 +35,13 @@ class AuthBrowserTests(unittest.TestCase):
         self.page.on('pageerror',lambda error:self.errors.append(str(error)))
         self.page.on('console',lambda message:self.errors.append(message.text) if message.type=='error' and not (getattr(self,'admin_failure',False) and message.text=='Failed to load resource: the server responded with a status of 400 (Bad Request)') and not any(message.text.startswith('Failed to load resource: the server responded with a status of '+code) for code in self.expected_status) else None)
         self.profile=dict(id=UID,username='virtual-admin',name='가상 관리자',email='virtual@example.test',role=role,phone='',organization='가상 기관',position='')
-        self.inactive=inactive
+        self.inactive=inactive;self.local=local;self.missing_key=[]
         self.admin_failure=False;self.admin_calls=[];self.fail_writes=set()
         # Statuses a test injects on purpose; the browser logs them as resource errors.
         self.expected_status={'503'} if local and inactive else set()
         self.rows={'users':[dict(self.profile,is_active=True),dict(id='10000000-0000-0000-0000-000000000002',username='virtual-staff',name='가상 직원',email='staff@example.test',role='staff',is_active=True)],'projects':[dict(id=PID,name='가상 사업',organization='가상 기관',year=2026,is_active=True)]}
         self.session=dict(access_token=token(),refresh_token='virtual-refresh',expires_in=3600,token_type='bearer',user={'id':AID,'email':'virtual@example.test','aud':'authenticated','role':'authenticated'})
-        init="window.BF_LOCAL_CONFIG={supabaseUrl:'"+(ORIGIN if local else DB)+"',supabaseKey:'local-test-anon-key',autoLogin:"+('true' if local else 'false')+"};"
+        init="window.BF_LOCAL_CONFIG={supabaseUrl:'"+(ORIGIN if local else DB)+"',supabaseKey:'local-test-anon-key',autoLogin:"+('true' if local else 'false')+(",localKey:'virtual-local-key'" if local else '')+"};"
         if forged:init+="localStorage.setItem('bf_user_session',JSON.stringify({id:'forged',role:'admin',expiresAt:9999999999999}));"
         init+=extra_init
         self.page.add_init_script(init)
@@ -54,6 +54,9 @@ class AuthBrowserTests(unittest.TestCase):
         if parsed.netloc not in ('127.0.0.1:8877','127.0.0.1:56321'):
             if 'supabase.co' in parsed.netloc or 'vercel.app' in parsed.netloc or request.resource_type not in ('script','stylesheet','font'):self.external.append(url)
             route.fulfill(status=200,content_type='application/javascript',body='');return
+        # The local server accepts its launch key only as a header; every local data request must carry it.
+        if self.local and parsed.netloc=='127.0.0.1:8877' and (parsed.path.startswith(('/rest/','/storage/','/api/'))) and request.headers.get('x-bf-local-key')!='virtual-local-key':
+            self.missing_key.append(parsed.path);route.fulfill(status=403,json={'error':{'message':'missing local key'}});return
         if parsed.netloc=='127.0.0.1:56321' or parsed.path.startswith(('/rest/','/storage/')):
             if parsed.path.startswith('/storage/'):
                 # Uploads are binary; only the JSON body of a removal is recorded.
@@ -127,6 +130,7 @@ class AuthBrowserTests(unittest.TestCase):
         self.page.get_by_role('button',name='로그인',exact=True).click()
         expect(self.page.get_by_role('button',name='로그아웃',exact=True)).to_be_visible(timeout=15000)
     def assert_clean(self):
+        self.assertEqual(self.missing_key,[],'Local request without the launch key header')
         self.assertEqual(self.external,[],'Production network request attempted')
         self.assertEqual(self.errors,[])
     def test_forged_legacy_session_cannot_load_business_data(self):

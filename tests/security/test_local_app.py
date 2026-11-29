@@ -29,6 +29,7 @@ class LocalAppTests(unittest.TestCase):
         (cls.root/'index.html').write_text('<html><head></head><body>virtual app</body></html>')
         (cls.root/'.env.local').write_text('SECRET=PRIVATE_VALUE')
         (cls.root/'assets').mkdir();(cls.root/'assets/credential.js').symlink_to(cls.root/'.env.local')
+        (cls.root/'assets/app.js').write_text('virtual module')
         (cls.root/'account').mkdir();(cls.root/'account/private.csv').write_text('PRIVATE_RECORD')
         cls.remote=Remote()
         cls.server=create_server(cls.root,cls.remote,UID,port=0)
@@ -38,27 +39,30 @@ class LocalAppTests(unittest.TestCase):
     def request(self,path,method='GET',body=None,headers=None,cookie=True):
         conn=http.client.HTTPConnection('127.0.0.1',self.server.server_port,timeout=10)
         hdr=dict(headers or {})
-        if cookie:
-            conn.request('GET',self.launch_path());resp=conn.getresponse();resp.read();hdr['Cookie']=resp.getheader('Set-Cookie').split(';')[0]
+        if cookie:hdr['X-BF-Local-Key']=self.launch_key()
         conn.request(method,path,body=body,headers=hdr);response=conn.getresponse()
         result=(response.status,dict(response.getheaders()),response.read());conn.close();return result
-    def launch_path(self):
-        from urllib.parse import urlsplit
-        url=urlsplit(self.server.launch_url)
-        return url.path+'?'+url.query
+    def launch_key(self):
+        from urllib.parse import urlsplit,parse_qs
+        return parse_qs(urlsplit(self.server.launch_url).query)['launch'][0]
     def test_loopback_binding_and_no_login_bootstrap_never_exposes_service_key(self):
         self.assertEqual(self.server.server_address[0],'127.0.0.1')
-        status,headers,body=self.request(self.launch_path(),cookie=False)
-        self.assertEqual((status,headers['Location']),(303,'/'));self.assertIn('HttpOnly',headers['Set-Cookie'])
-        status,headers,body=self.request('/')
+        status,headers,body=self.request('/?launch='+self.launch_key(),cookie=False)
         self.assertEqual(status,200);self.assertIn(b'BF_LOCAL_CONFIG',body);self.assertIn(b'autoLogin',body)
+        self.assertIn(self.launch_key().encode(),body);self.assertNotIn('Set-Cookie',headers)
         self.assertNotIn(b'PRIVATE_SERVICE_KEY',body)
-    def test_admin_session_requires_this_launch_key(self):
-        # Another local process that only knows the port must not receive the administrator cookie.
-        for path in ('/','/index.html','/?launch=wrong-key'):
-            status,headers,body=self.request(path,cookie=False)
-            self.assertEqual(status,403);self.assertNotIn('Set-Cookie',headers)
-            self.assertNotIn(b'BF_LOCAL_CONFIG',body);self.assertIn('start-local.command'.encode(),body)
+    def test_admin_requests_require_this_launch_key_in_a_header(self):
+        # Cookies are not port-scoped; the key travels only in a header that other origins cannot read or send.
+        status,headers,body=self.request('/',cookie=False)
+        self.assertEqual(status,200);self.assertNotIn(self.launch_key().encode(),body);self.assertNotIn('Set-Cookie',headers)
+        status,headers,body=self.request('/?launch=wrong-key',cookie=False)
+        self.assertEqual(status,403);self.assertIn('start-local.command'.encode(),body);self.assertNotIn(b'BF_LOCAL_CONFIG',body)
+        for extra in ({},{'Cookie':'bf_local_session='+self.launch_key()},{'X-BF-Local-Key':'wrong-key'}):
+            self.assertEqual(self.request('/api/local-session',headers=extra,cookie=False)[0],403)
+        self.assertEqual(self.request('/api/local-session')[0],200)
+    def test_public_app_modules_load_without_the_key(self):
+        status,_,body=self.request('/assets/app.js',cookie=False)
+        self.assertEqual((status,body),(200,b'virtual module'))
     def test_local_session_uses_active_business_admin_without_auth_password(self):
         status,_,body=self.request('/api/local-session')
         self.assertEqual(status,200);self.assertEqual(json.loads(body)['profile']['id'],UID)

@@ -7,7 +7,6 @@ Auth account is created or modified to open the local application.
 import argparse
 import ast
 import hmac
-from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import json
@@ -56,8 +55,9 @@ class Upstream(SupabaseServer):
 
 
 def create_server(root,remote,user_id,port=8765):
-    root=Path(root).resolve();user_id=str(uuid.UUID(user_id));cookie_secret=secrets.token_urlsafe(32)
-    # 실행할 때마다 새로 만드는 실행 키 — 포트만 아는 다른 로컬 프로세스는 관리자 쿠키를 받지 못한다
+    root=Path(root).resolve();user_id=str(uuid.UUID(user_id))
+    # 실행할 때마다 새로 만드는 실행 키. 쿠키가 아니라 요청 헤더로만 받는다 — 쿠키는 포트를 구분하지 않아
+    # 같은 컴퓨터의 다른 포트로 새어 나갈 수 있다. 페이지는 키를 탭 저장소(sessionStorage)에만 둔다.
     launch_key=secrets.token_urlsafe(32)
     def principal_profile():
         rows=remote.request('GET','/rest/v1/users?id=eq.'+user_id+'&select='+PROFILE_FIELDS+',is_active',schema='bf')
@@ -99,11 +99,7 @@ def create_server(root,remote,user_id,port=8765):
             if self.headers.get('Sec-Fetch-Site') in ('cross-site','same-site'):raise AuthError(403,'FORBIDDEN')
             if session and not self.has_session():raise AuthError(403,'FORBIDDEN')
         def has_session(self):
-            cookies=SimpleCookie()
-            try:cookies.load(self.headers.get('Cookie',''))
-            except Exception:return False
-            value=cookies.get('bf_local_session')
-            return bool(value) and hmac.compare_digest(value.value,cookie_secret)
+            return hmac.compare_digest(self.headers.get('X-BF-Local-Key',''),launch_key)
         def body(self,max_size=32*1024*1024):
             if self.headers.get('Transfer-Encoding'):raise AuthError(400,'INVALID_INPUT')
             try:length=int(self.headers.get('Content-Length','0'))
@@ -160,17 +156,23 @@ def create_server(root,remote,user_id,port=8765):
                 if '\\' in path or any(p in ('.','..') for p in path.split('/')):raise AuthError(403,'FORBIDDEN')
                 if path in ('/','/index.html') and self.command in ('GET','HEAD'):
                     self.guard(False)
-                    if not self.has_session():
-                        key=dict(parse_qsl(parsed.query)).get('launch','')
-                        if not key or not hmac.compare_digest(key,launch_key):
-                            self.reply(403,NOT_LAUNCHED.encode(),'text/html; charset=utf-8');return
-                        # 실행 키는 쿠키로 바꾼 뒤 바로 옮겨 주소창·방문 기록에 남기지 않는다
-                        self.reply(303,b'','text/plain',{'Location':'/','Set-Cookie':'bf_local_session='+cookie_secret+'; HttpOnly; SameSite=Strict; Path=/'});return
+                    key=dict(parse_qsl(parsed.query)).get('launch')
+                    if key is not None and not hmac.compare_digest(key,launch_key):
+                        self.reply(403,NOT_LAUNCHED.encode(),'text/html; charset=utf-8');return
                     origin='http://'+self.headers['Host']
                     config={'supabaseUrl':origin,'supabaseKey':'local-only-placeholder','sourceSupabaseUrl':remote.url,'autoLogin':True}
+                    # 키는 실행 주소로 연 페이지에만 넣는다. 새로고침한 같은 탭은 탭 저장소의 키를 쓴다.
+                    if key is not None:config['localKey']=launch_key
                     injection='<script>window.BF_LOCAL_CONFIG='+json.dumps(config).replace('<','\\u003c')+';</script>'
                     html=(root/'index.html').read_text().replace('<head>','<head>'+injection,1)
                     self.reply(200,html.encode(),'text/html; charset=utf-8');return
+                # 앱 모듈·매뉴얼은 저장소에 공개된 파일이라 키 없이 준다(<script src>는 헤더를 보낼 수 없다)
+                if self.command in ('GET','HEAD') and ((path.startswith('/assets/') and Path(path).suffix.lower() in STATIC_SUFFIXES) or path in STATIC_FILES):
+                    self.guard(False)
+                    target=(root/path.lstrip('/')).resolve()
+                    if path.startswith('/assets/') and not target.is_relative_to(root/'assets'):raise AuthError(404,'INVALID_INPUT')
+                    if not target.is_relative_to(root) or not target.is_file():raise AuthError(404,'INVALID_INPUT')
+                    self.reply(200,target.read_bytes(),mimetypes.guess_type(str(target))[0] or 'application/octet-stream');return
                 self.guard();row=principal_profile()
                 if path=='/api/local-session' and self.command=='GET':self.reply(200,{'profile':row});return
                 if path.startswith('/rest/v1/'):self.rest(path,parsed.query);return
@@ -189,11 +191,7 @@ def create_server(root,remote,user_id,port=8765):
                         if attr.startswith('_') and not attr.startswith('__') and callable(getattr(cls,attr)):
                             setattr(self,attr,getattr(cls,attr).__get__(self,type(self)))
                     method(self);return
-                allowed=(path.startswith('/assets/') and Path(path).suffix.lower() in ('.js','.css','.svg','.png','.jpg','.jpeg','.webp','.woff','.woff2','.ico')) or path in ('/manifest.json','/docs/manual/관리시스템.md')
-                target=(root/path.lstrip('/')).resolve()
-                if path.startswith('/assets/') and not target.is_relative_to(root/'assets'):raise AuthError(404,'INVALID_INPUT')
-                if self.command not in ('GET','HEAD') or not allowed or not target.is_relative_to(root) or not target.is_file():raise AuthError(404,'INVALID_INPUT')
-                self.reply(200,target.read_bytes(),mimetypes.guess_type(str(target))[0] or 'application/octet-stream')
+                raise AuthError(404,'INVALID_INPUT')
             except (BrokenPipeError,ConnectionResetError):pass
             except AuthError as error:self.reply(error.status,error.payload())
             except (ValueError,TypeError,KeyError):self.reply(400,AuthError(400,'INVALID_INPUT').payload())
@@ -204,6 +202,8 @@ def create_server(root,remote,user_id,port=8765):
     return server
 
 
+STATIC_SUFFIXES=('.js','.css','.svg','.png','.jpg','.jpeg','.webp','.woff','.woff2','.ico')
+STATIC_FILES=('/manifest.json','/docs/manual/관리시스템.md')
 NOT_LAUNCHED='''<!doctype html><html lang="ko"><meta charset="utf-8"><title>로컬 관리 화면</title>
 <body style="font-family:sans-serif;max-width:560px;margin:60px auto;line-height:1.6">
 <h1>실행 키가 필요합니다</h1>

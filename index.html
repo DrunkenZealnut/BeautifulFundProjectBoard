@@ -4842,7 +4842,7 @@
                 return () => { live = false; unsubscribe(); window.removeEventListener('focus', revalidate); document.removeEventListener('visibilitychange', revalidate); };
             }, []);
             if (!ready) return <div className="loading" role="status">{localMode ? '사업 자료에 연결하고 있습니다...' : '로그인 상태를 확인하고 있습니다...'}</div>;
-            if (!user) return localMode || authClient.unreachable?.() ? <div role="alert" className="loading">{localMode ? '사업 자료에 연결하지 못했습니다. 인터넷 연결과 활성 관리자 설정을 확인해주세요.' : '로그인 상태를 확인하지 못했습니다. 인터넷 연결을 확인해주세요.'}<br /><button className="btn btn-primary" onClick={() => location.reload()}>다시 연결</button></div> : <LoginPage />;
+            if (!user) return localMode || authClient.unreachable?.() ? <div role="alert" className="loading">{localMode ? '사업 자료에 연결하지 못했습니다. 인터넷 연결과 활성 관리자 설정을 확인해주세요. 새 탭에서 열었거나 로컬 서버를 다시 시작했다면 start-local.command를 다시 실행해주세요.' : '로그인 상태를 확인하지 못했습니다. 인터넷 연결을 확인해주세요.'}<br /><button className="btn btn-primary" onClick={() => location.reload()}>다시 연결</button></div> : <LoginPage />;
             return <AuthenticatedProjectManagementSystem key={user.id + ':' + user.role} currentUser={user} />;
         }
 
