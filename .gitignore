@@ -29,6 +29,8 @@ __pycache__/
 
 # Test / tooling artifacts
 .playwright-mcp/
+# bkit 도구 상태·스냅숏 (로컬 전용)
+.bkit/
 
 # Private working data (accounting ledgers, not for repo)
 account/
