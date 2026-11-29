@@ -94,7 +94,7 @@ BeautifulFundProjectBoard/
 
 ### 현재 앱: 화면만 로컬 실행
 
-`./start-local.command`를 실행하면 로그인 입력 없이 `http://127.0.0.1:8765`에서 관리 화면이 열립니다. 데이터·증빙은 기존 Supabase를 사용하며, 저장·수정은 기존 데이터에 반영됩니다. 준비·종료 방법은 [로컬 실행 안내](docs/security/local-ui.md)를 참고하세요. 아래 MySQL·npm 내용은 초기 설계 예시입니다.
+`./start-local.command`를 실행하면 로그인 입력 없이 `http://127.0.0.1:8765`(실행 키가 붙은 주소로 자동으로 열림)에서 관리 화면이 열립니다. 데이터·증빙은 기존 Supabase를 사용하며, 저장·수정은 기존 데이터에 반영됩니다. 준비·종료 방법은 [로컬 실행 안내](docs/security/local-ui.md)를 참고하세요. 아래 MySQL·npm 내용은 초기 설계 예시입니다.
 
 ### 1. 데이터베이스 설정
 ```sql

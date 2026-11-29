@@ -39,14 +39,26 @@ class LocalAppTests(unittest.TestCase):
         conn=http.client.HTTPConnection('127.0.0.1',self.server.server_port,timeout=10)
         hdr=dict(headers or {})
         if cookie:
-            conn.request('GET','/');resp=conn.getresponse();resp.read();hdr['Cookie']=resp.getheader('Set-Cookie').split(';')[0]
+            conn.request('GET',self.launch_path());resp=conn.getresponse();resp.read();hdr['Cookie']=resp.getheader('Set-Cookie').split(';')[0]
         conn.request(method,path,body=body,headers=hdr);response=conn.getresponse()
         result=(response.status,dict(response.getheaders()),response.read());conn.close();return result
+    def launch_path(self):
+        from urllib.parse import urlsplit
+        url=urlsplit(self.server.launch_url)
+        return url.path+'?'+url.query
     def test_loopback_binding_and_no_login_bootstrap_never_exposes_service_key(self):
         self.assertEqual(self.server.server_address[0],'127.0.0.1')
-        status,headers,body=self.request('/',cookie=False)
+        status,headers,body=self.request(self.launch_path(),cookie=False)
+        self.assertEqual((status,headers['Location']),(303,'/'));self.assertIn('HttpOnly',headers['Set-Cookie'])
+        status,headers,body=self.request('/')
         self.assertEqual(status,200);self.assertIn(b'BF_LOCAL_CONFIG',body);self.assertIn(b'autoLogin',body)
-        self.assertNotIn(b'PRIVATE_SERVICE_KEY',body);self.assertIn('HttpOnly',headers['Set-Cookie'])
+        self.assertNotIn(b'PRIVATE_SERVICE_KEY',body)
+    def test_admin_session_requires_this_launch_key(self):
+        # Another local process that only knows the port must not receive the administrator cookie.
+        for path in ('/','/index.html','/?launch=wrong-key'):
+            status,headers,body=self.request(path,cookie=False)
+            self.assertEqual(status,403);self.assertNotIn('Set-Cookie',headers)
+            self.assertNotIn(b'BF_LOCAL_CONFIG',body);self.assertIn('start-local.command'.encode(),body)
     def test_local_session_uses_active_business_admin_without_auth_password(self):
         status,_,body=self.request('/api/local-session')
         self.assertEqual(status,200);self.assertEqual(json.loads(body)['profile']['id'],UID)

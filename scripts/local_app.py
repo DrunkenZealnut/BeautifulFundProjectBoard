@@ -57,6 +57,8 @@ class Upstream(SupabaseServer):
 
 def create_server(root,remote,user_id,port=8765):
     root=Path(root).resolve();user_id=str(uuid.UUID(user_id));cookie_secret=secrets.token_urlsafe(32)
+    # 실행할 때마다 새로 만드는 실행 키 — 포트만 아는 다른 로컬 프로세스는 관리자 쿠키를 받지 못한다
+    launch_key=secrets.token_urlsafe(32)
     def principal_profile():
         rows=remote.request('GET','/rest/v1/users?id=eq.'+user_id+'&select='+PROFILE_FIELDS+',is_active',schema='bf')
         if len(rows)!=1 or rows[0].get('is_active') is not True or rows[0].get('role')!='admin':raise AuthError(403,'FORBIDDEN')
@@ -95,12 +97,13 @@ def create_server(root,remote,user_id,port=8765):
             origin=self.headers.get('Origin')
             if origin and origin!='http://'+host:raise AuthError(403,'FORBIDDEN')
             if self.headers.get('Sec-Fetch-Site') in ('cross-site','same-site'):raise AuthError(403,'FORBIDDEN')
-            if session:
-                cookies=SimpleCookie()
-                try:cookies.load(self.headers.get('Cookie',''))
-                except Exception:raise AuthError(403,'FORBIDDEN') from None
-                value=cookies.get('bf_local_session')
-                if not value or not hmac.compare_digest(value.value,cookie_secret):raise AuthError(403,'FORBIDDEN')
+            if session and not self.has_session():raise AuthError(403,'FORBIDDEN')
+        def has_session(self):
+            cookies=SimpleCookie()
+            try:cookies.load(self.headers.get('Cookie',''))
+            except Exception:return False
+            value=cookies.get('bf_local_session')
+            return bool(value) and hmac.compare_digest(value.value,cookie_secret)
         def body(self,max_size=32*1024*1024):
             if self.headers.get('Transfer-Encoding'):raise AuthError(400,'INVALID_INPUT')
             try:length=int(self.headers.get('Content-Length','0'))
@@ -157,11 +160,17 @@ def create_server(root,remote,user_id,port=8765):
                 if '\\' in path or any(p in ('.','..') for p in path.split('/')):raise AuthError(403,'FORBIDDEN')
                 if path in ('/','/index.html') and self.command in ('GET','HEAD'):
                     self.guard(False)
+                    if not self.has_session():
+                        key=dict(parse_qsl(parsed.query)).get('launch','')
+                        if not key or not hmac.compare_digest(key,launch_key):
+                            self.reply(403,NOT_LAUNCHED.encode(),'text/html; charset=utf-8');return
+                        # 실행 키는 쿠키로 바꾼 뒤 바로 옮겨 주소창·방문 기록에 남기지 않는다
+                        self.reply(303,b'','text/plain',{'Location':'/','Set-Cookie':'bf_local_session='+cookie_secret+'; HttpOnly; SameSite=Strict; Path=/'});return
                     origin='http://'+self.headers['Host']
                     config={'supabaseUrl':origin,'supabaseKey':'local-only-placeholder','sourceSupabaseUrl':remote.url,'autoLogin':True}
                     injection='<script>window.BF_LOCAL_CONFIG='+json.dumps(config).replace('<','\\u003c')+';</script>'
                     html=(root/'index.html').read_text().replace('<head>','<head>'+injection,1)
-                    self.reply(200,html.encode(),'text/html; charset=utf-8',{'Set-Cookie':'bf_local_session='+cookie_secret+'; HttpOnly; SameSite=Strict; Path=/'});return
+                    self.reply(200,html.encode(),'text/html; charset=utf-8');return
                 self.guard();row=principal_profile()
                 if path=='/api/local-session' and self.command=='GET':self.reply(200,{'profile':row});return
                 if path.startswith('/rest/v1/'):self.rest(path,parsed.query);return
@@ -190,7 +199,17 @@ def create_server(root,remote,user_id,port=8765):
             except (ValueError,TypeError,KeyError):self.reply(400,AuthError(400,'INVALID_INPUT').payload())
             except (ServiceError,OSError):self.reply(503,AuthError(503,'SERVICE_UNAVAILABLE').payload())
         do_GET=dispatch;do_HEAD=dispatch;do_POST=dispatch;do_PATCH=dispatch;do_PUT=dispatch;do_DELETE=dispatch;do_OPTIONS=dispatch
-    return ThreadingHTTPServer(('127.0.0.1',port),Handler)
+    server=ThreadingHTTPServer(('127.0.0.1',port),Handler)
+    server.launch_url=f'http://127.0.0.1:{server.server_port}/?launch={launch_key}'
+    return server
+
+
+NOT_LAUNCHED='''<!doctype html><html lang="ko"><meta charset="utf-8"><title>로컬 관리 화면</title>
+<body style="font-family:sans-serif;max-width:560px;margin:60px auto;line-height:1.6">
+<h1>실행 키가 필요합니다</h1>
+<p>보안을 위해 로컬 관리 화면은 실행할 때 만든 주소로만 열립니다.
+<b>start-local.command</b>를 다시 실행하면 브라우저가 알맞은 주소로 열립니다.
+터미널에서 실행했다면 터미널에 표시된 주소를 여세요.</p></body></html>'''
 
 
 def load_environment(path):
@@ -224,9 +243,9 @@ def main():
             if len(rows)!=1 or rows[0]['role']!='admin' or rows[0]['is_active'] is not True:raise RuntimeError('활성 관리자 연결을 확인해주세요.')
             admin_id=rows[0]['id']
         server=create_server(ROOT,remote,admin_id,args.port)
-        print(f'로컬 화면: http://127.0.0.1:{server.server_port}',flush=True)
-        print('로그인 없이 관리자 화면으로 열립니다. 저장·수정은 기존 Supabase에 반영됩니다.',flush=True)
-        if args.open:webbrowser.open(f'http://127.0.0.1:{server.server_port}')
+        print(f'로컬 화면: {server.launch_url}',flush=True)
+        print('이 주소(실행 키 포함)로 열면 로그인 없이 관리자 화면이 열립니다. 저장·수정은 기존 Supabase에 반영됩니다.',flush=True)
+        if args.open:webbrowser.open(server.launch_url)
         try:server.serve_forever()
         except KeyboardInterrupt:pass
         finally:server.server_close()
