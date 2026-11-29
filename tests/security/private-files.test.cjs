@@ -73,6 +73,12 @@ test('logout while a file is being read registers nothing',async()=>{
  const pending=client.upload('attachments',{board_id:'board'},file,PID);
  await new Promise(r=>setImmediate(r));client.dispose();release(new TextEncoder().encode('virtual').buffer);
  await assert.rejects(pending,{name:'AbortError'});assert.equal(state.rows.length,0);assert.equal(state.calls.length,0);
- const gallery=client.uploadGalleryImage({id:'50000000-0000-0000-0000-000000000001',project_id:PID},{name:'g.png',size:1,type:'image/png',arrayBuffer:async()=>new ArrayBuffer(1)});
- await assert.rejects(gallery,{name:'AbortError'});assert.equal(state.calls.length,0);
+});
+test('logout while a gallery photo is being read changes no gallery row',async()=>{
+ const {sdk,state}=transport();let updated=0;sdk.from=()=>({update:()=>{updated++;return{eq:()=>({select:()=>({single:async()=>({data:{}})})})};}});
+ const client=createClient(sdk,'https://local.example');let release;
+ const file={name:'g.png',size:1,type:'image/png',arrayBuffer:()=>new Promise(r=>release=r)};
+ const pending=client.uploadGalleryImage({id:'50000000-0000-0000-0000-000000000001',project_id:PID},file);
+ await new Promise(r=>setImmediate(r));client.dispose();release(new ArrayBuffer(1));
+ await assert.rejects(pending,{name:'AbortError'});assert.equal(updated,0);assert.equal(state.calls.length,0);
 });

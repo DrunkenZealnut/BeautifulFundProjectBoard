@@ -26,6 +26,17 @@ class FinalReviewTests(unittest.TestCase):
         server.opener=Mock();server.opener.open=Mock(return_value=Truncated())
         with self.assertRaises(ServiceError):server.request('PUT','/auth/v1/admin/users/x',body={})
         with self.assertRaises(ServiceError):server.download('project-files','p/x.png')
+        # The error body of a failed response can be cut off as well.
+        from urllib.error import HTTPError
+        class TruncatedError(HTTPError):
+            def read(self,*args):raise http.client.IncompleteRead(b'partial',10)
+        import io
+        def fail(*args,**kwargs):raise TruncatedError('https://virtual.supabase.co',400,'bad',{},io.BytesIO(b''))
+        server.opener.open=Mock(side_effect=fail)
+        with self.assertRaises(ServiceError):server.download('project-files','p/x.png')
+        from scripts.local_app import Upstream
+        relay=Upstream('https://virtual.supabase.co','PRIVATE');relay.opener=server.opener
+        with self.assertRaises(ServiceError):relay.relay('GET','/rest/v1/projects',None,{})
 
     def test_auth_commit_then_lost_response_is_recoverable(self):
         for created in (False,True):

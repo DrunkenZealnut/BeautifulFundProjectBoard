@@ -65,7 +65,7 @@ class SupabaseServer:
             try:
                 error=json.loads(exc.read(4096))
                 if method=='GET' and error.get('error') in ('not_found','NoSuchKey') and str(error.get('statusCode'))=='404':status=404
-            except (ValueError,OSError):pass
+            except (ValueError,OSError,HTTPException):pass  # an unreadable error body keeps the HTTP status
             exc.close()
             raise ServiceError(status) from None
         except (URLError,TimeoutError,OSError,HTTPException):raise ServiceError() from None

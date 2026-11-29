@@ -50,7 +50,9 @@ class Upstream(SupabaseServer):
             with self.opener.open(Request(self.url+path,data=data,headers=outgoing,method=method),timeout=30) as response:
                 return response.status,dict(response.headers),response.read()
         except HTTPError as error:
-            with error:return error.code,dict(error.headers),error.read(1024*1024)
+            with error:
+                try:return error.code,dict(error.headers),error.read(1024*1024)
+                except (OSError,HTTPException):raise ServiceError() from None
         except (URLError,OSError,TimeoutError,HTTPException):raise ServiceError() from None
 
 
