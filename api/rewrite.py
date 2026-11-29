@@ -10,6 +10,10 @@ import json
 import os
 import urllib.request
 from http.server import BaseHTTPRequestHandler
+try:
+    from ._auth import authenticate, require_role, AuthError, SupabaseServer, read_json, send_json, cors_headers
+except ImportError:
+    from _auth import authenticate, require_role, AuthError, SupabaseServer, read_json, send_json, cors_headers
 
 ANTHROPIC_API_KEY = os.environ.get('ANTHROPIC_API_KEY', '')
 
@@ -26,16 +30,17 @@ SYSTEM_PROMPT = """당신은 공익단체 뉴스레터 편집자입니다.
 class handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
-            content_length = int(self.headers.get('Content-Length', 0))
-            body = json.loads(self.rfile.read(content_length))
-            text = body.get('text', '').strip()
+            require_role(authenticate(self.headers,SupabaseServer.from_environment()),{'admin','staff'})
+            body = read_json(self)
+            if not isinstance(body.get('text'),str): raise AuthError(400,'INVALID_INPUT')
+            text = body['text'].strip()
 
             if not text:
                 self._json(400, {'error': '텍스트가 비어있습니다.'})
                 return
 
             if not ANTHROPIC_API_KEY:
-                self._json(500, {'error': 'ANTHROPIC_API_KEY가 설정되지 않았습니다. Vercel 환경변수를 확인하세요.'})
+                self._json(503,AuthError(503,'SERVICE_UNAVAILABLE').payload())
                 return
 
             # Call Claude API
@@ -60,27 +65,22 @@ class handler(BaseHTTPRequestHandler):
                 result = json.loads(resp.read())
                 content = result.get('content', [])
                 if not content or not isinstance(content, list) or 'text' not in content[0]:
-                    self._json(502, {'error': f'Unexpected API response: {json.dumps(result)[:200]}'})
+                    self._json(502,AuthError(502,'SERVICE_UNAVAILABLE').payload())
                     return
                 self._json(200, {'rewritten': content[0]['text']})
 
-        except urllib.error.HTTPError as e:
-            error_body = e.read().decode('utf-8', errors='replace')
-            self._json(e.code, {'error': f'Claude API error: {error_body[:200]}'})
-        except Exception as e:
-            self._json(500, {'error': f'{type(e).__name__}: {e}'})
+        except AuthError as exc:
+            self._json(exc.status,exc.payload())
+        except Exception:
+            self._json(503,AuthError(503,'SERVICE_UNAVAILABLE').payload())
 
     def _json(self, code, data):
-        body = json.dumps(data, ensure_ascii=False).encode('utf-8')
-        self.send_response(code)
-        self.send_header('Content-Type', 'application/json; charset=utf-8')
-        self.send_header('Access-Control-Allow-Origin', '*')
-        self.end_headers()
-        self.wfile.write(body)
+        send_json(self,code,data)
 
     def do_OPTIONS(self):
-        self.send_response(200)
-        self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Access-Control-Allow-Methods', 'POST, OPTIONS')
-        self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        self.send_response(204)
+        cors_headers(self)
         self.end_headers()
+
+    def log_message(self,format,*args):
+        pass

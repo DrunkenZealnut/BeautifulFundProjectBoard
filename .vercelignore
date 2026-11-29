@@ -1,0 +1,26 @@
+# Local credentials, virtual environments and test scratch are never deployed.
+.worktrees/**
+.superpowers/**
+.env*
+**/.env*
+**/__pycache__/**
+**/*.pyc
+content/.venv/**
+tests/**
+.bkit/**
+.claude/**
+.git/**
+# Accounting originals, generated exports and unreviewed photographs stay local.
+account/**
+data/**
+content/out/**
+content/brand/photos/**
+content/kb/_raw/**
+content/templates/visual/_samples/**
+supabase/.temp/**
+.playwright-mcp/**
+
+# Local single-user server and launcher never belong to hosted deployments.
+scripts/local_app.py
+start-local.command
+.venv-local/**
