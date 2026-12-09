@@ -44,6 +44,8 @@ Additional migrations (apply in order): `supabase-migration-{rls-improved,galler
 
 Note: migrations before the bf-schema switch (commit 014b8bb) target `public.`; `newsletters` onward target `bf.` directly.
 
+Storage policies for the shared `attachments` bucket: `supabase/migrations/202612090001_attachments_block_anon_write.sql` drops the anon-writable upload/delete policies (read stays public; 지혜복's authenticated policies and service role are unaffected; the main-branch web build, which writes with the anon key, loses attachment upload/delete). Verify with `tests/storage/attachments-anon-write/run.sh` (Docker, local container only).
+
 ## Architecture
 
 ### Single-file SPA
