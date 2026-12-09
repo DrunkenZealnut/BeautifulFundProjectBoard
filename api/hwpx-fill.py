@@ -24,6 +24,10 @@ import zipfile
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import quote
+try:
+    from ._auth import authenticate, require_role, AuthError, SupabaseServer, read_json, send_json, cors_headers
+except ImportError:
+    from _auth import authenticate, require_role, AuthError, SupabaseServer, read_json, send_json, cors_headers
 
 TEMPLATES_DIR = Path(__file__).parent / 'hwpxfill_templates'
 ALLOWED_TEMPLATES = {'salary': '급여지급명세서', 'receipt': '영수증빙', 'minutes': '회의진행일지'}
@@ -98,7 +102,8 @@ class handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', content_type)
         if disposition:
             self.send_header('Content-Disposition', disposition)
-        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Cache-Control','no-store')
+        cors_headers(self)
         self.end_headers()
         self.wfile.write(body)
 
@@ -108,14 +113,12 @@ class handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            content_length = int(self.headers.get('Content-Length', 0))
-            if content_length > MAX_BODY_BYTES:
-                return self._send_error(400, '요청 크기 초과 (최대 2MB)')
-            data = json.loads(self.rfile.read(content_length))
+            require_role(authenticate(self.headers,SupabaseServer.from_environment()),{'admin','staff'})
+            data = read_json(self,MAX_BODY_BYTES)
 
             template = data.get('template')
             if template not in ALLOWED_TEMPLATES:
-                return self._send_error(400, f'지원하지 않는 템플릿: {template}')
+                return self._send_error(400, '지원하지 않는 템플릿입니다.')
 
             documents = data.get('documents')
             if not isinstance(documents, list) or not documents:
@@ -151,16 +154,15 @@ class handler(BaseHTTPRequestHandler):
             return self._send(200, 'application/zip', buf.getvalue(),
                               f"attachment; filename*=UTF-8''{quote(label + '_일괄.zip')}")
 
-        except FileNotFoundError as e:
-            self._send_error(500, str(e))
-        except json.JSONDecodeError:
-            self._send_error(400, '잘못된 JSON 요청')
-        except Exception as e:
-            self._send_error(500, str(e))
+        except AuthError as exc:
+            send_json(self,exc.status,exc.payload())
+        except Exception:
+            send_json(self,503,AuthError(503,'SERVICE_UNAVAILABLE').payload())
 
     def do_OPTIONS(self):
-        self.send_response(200)
-        self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Access-Control-Allow-Methods', 'POST, OPTIONS')
-        self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        self.send_response(204)
+        cors_headers(self)
         self.end_headers()
+
+    def log_message(self,format,*args):
+        pass

@@ -1,0 +1,12 @@
+BEGIN;
+SELECT plan(4);
+SET LOCAL ROLE authenticated;
+SELECT throws_ok($$SELECT bf.admin_inspect('list_tables')$$,'42501',NULL,'Client cannot invoke service metadata function');
+RESET ROLE;
+SET LOCAL ROLE service_role;
+SELECT ok(jsonb_array_length(bf.admin_inspect('list_tables'))>0,'Service can inspect bf metadata');
+SELECT throws_ok($$SELECT bf.admin_inspect('create_schema')$$,'22023',NULL,'DDL is not a supported operation');
+SELECT throws_ok($$SELECT bf.admin_inspect('table_structure','users; DROP TABLE bf.users')$$,'22023',NULL,'SQL in table parameter is rejected');
+RESET ROLE;
+SELECT * FROM finish();
+ROLLBACK;
