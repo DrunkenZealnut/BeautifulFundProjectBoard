@@ -51,7 +51,8 @@ for spec in \
   "anon delete all|FOR DELETE TO anon USING (true)" \
   "anon insert in-list|FOR INSERT TO anon WITH CHECK (bucket_id IN ('attachments','x'))" \
   "public insert or-auth|FOR INSERT WITH CHECK (bucket_id = 'attachments' OR auth.role() = 'authenticated')" \
-  "anon delete not-other|FOR DELETE TO anon USING (NOT (bucket_id = 'x'))"; do
+  "anon delete not-other|FOR DELETE TO anon USING (NOT (bucket_id = 'x'))" \
+  "anon all split-check|FOR ALL TO anon USING (bucket_id = 'uploads') WITH CHECK (true)"; do
   label="${spec%%|*}"; body="${spec#*|}"
   reset
   P -c "CREATE POLICY \"$label\" ON storage.objects $body" >/dev/null
