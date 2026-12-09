@@ -53,18 +53,29 @@ DROP POLICY IF EXISTS "Allow upload to attachments" ON storage.objects;
 DROP POLICY IF EXISTS "Allow delete from attachments" ON storage.objects;
 
 -- 남은 정책 가운데 anon이 attachments에 쓸 수 있는 INSERT/UPDATE/DELETE 정책이 있으면 멈춘다.
--- (auth.role() = 'authenticated' 같은 조건이 없는 role public/anon 정책)
+-- 식을 해석하지 않고, 안전하다고 확인되는 두 형태만 통과시킨다(그 밖은 모두 멈춤 — 오탐이면
+-- 정책을 확인한 뒤 따로 처리한다). OR·NOT이 들어 있으면 어느 형태로도 인정하지 않는다.
+--   1) 다른 버킷 하나로 묶인 정책: bucket_id = '<attachments 아닌 버킷>'::text
+--   2) 로그인 사용자로 묶인 정책: ... AND (auth.role() = 'authenticated'::text)  (지혜복 형태)
+-- 그래서 USING (true), bucket_id = ANY (ARRAY['attachments', ...]),
+-- bucket_id = 'attachments' OR auth.role() = 'authenticated' 같은 정책은 모두 걸린다.
 DO $$
 DECLARE leftover text;
 BEGIN
   SELECT string_agg(policyname, ', ') INTO leftover
-  FROM pg_policies
-  WHERE schemaname = 'storage' AND tablename = 'objects'
-    AND permissive = 'PERMISSIVE'
-    AND cmd IN ('INSERT', 'UPDATE', 'DELETE', 'ALL')
-    AND (roles @> ARRAY['public']::name[] OR roles @> ARRAY['anon']::name[])
-    AND coalesce(qual, '') || coalesce(with_check, '') LIKE '%bucket_id = ''attachments''::text%'
-    AND coalesce(qual, '') || coalesce(with_check, '') NOT LIKE '%authenticated%';
+  FROM (
+    SELECT policyname, coalesce(qual, '') || ' ' || coalesce(with_check, '') AS expr
+    FROM pg_policies
+    WHERE schemaname = 'storage' AND tablename = 'objects'
+      AND permissive = 'PERMISSIVE'
+      AND cmd IN ('INSERT', 'UPDATE', 'DELETE', 'ALL')
+      AND (roles @> ARRAY['public']::name[] OR roles @> ARRAY['anon']::name[])
+  ) p
+  WHERE expr ~* '\m(OR|NOT)\M'
+     OR NOT (
+       (expr ~ 'bucket_id = ''[^'']+''::text' AND expr !~ 'bucket_id = ''attachments''::text')
+       OR expr LIKE '%AND (auth.role() = ''authenticated''::text)%'
+     );
   IF leftover IS NOT NULL THEN
     RAISE EXCEPTION 'attachments: anon-writable policies remain (%)', leftover;
   END IF;

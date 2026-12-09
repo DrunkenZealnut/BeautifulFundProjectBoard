@@ -46,4 +46,17 @@ P -c "CREATE POLICY \"x anon update\" ON storage.objects FOR UPDATE TO anon USIN
 out="$(P -v ON_ERROR_STOP=1 -f /m.sql 2>&1 || true)"
 check "guard: stops when another anon write policy remains" "$(echo "$out" | grep -c 'anon-writable policies remain')|$(public_writes)" "1|2"
 
+# Shapes a string match would miss (CodeRabbit PR #46): each must stop the migration.
+for spec in \
+  "anon delete all|FOR DELETE TO anon USING (true)" \
+  "anon insert in-list|FOR INSERT TO anon WITH CHECK (bucket_id IN ('attachments','x'))" \
+  "public insert or-auth|FOR INSERT WITH CHECK (bucket_id = 'attachments' OR auth.role() = 'authenticated')" \
+  "anon delete not-other|FOR DELETE TO anon USING (NOT (bucket_id = 'x'))"; do
+  label="${spec%%|*}"; body="${spec#*|}"
+  reset
+  P -c "CREATE POLICY \"$label\" ON storage.objects $body" >/dev/null
+  out="$(P -v ON_ERROR_STOP=1 -f /m.sql 2>&1 || true)"
+  check "guard: stops on '$label'" "$(echo "$out" | grep -c "anon-writable policies remain ($label)")|$(public_writes)" "1|2"
+done
+
 [ "$fails" -eq 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }
