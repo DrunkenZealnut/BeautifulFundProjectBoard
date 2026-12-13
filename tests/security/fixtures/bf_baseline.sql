@@ -470,6 +470,9 @@ INSERT INTO bf.budget_executions(id,project_id,subcategory_id,subcategory_name,c
 INSERT INTO bf.budget_executions(id,project_id,subcategory_id,subcategory_name,category_name,budget_item_name,type,description,amount,payment_method,execution_date,recipient,created_by) VALUES ('30000000-0000-0000-0000-000000000003',NULL,'sub-a','소분류','사업비','교육','교육','가상 민감 원문',56000,'계좌이체','2026-06-30','가상 수취인','10000000-0000-0000-0000-000000000001');
 INSERT INTO bf.documents(id,execution_id,document_name,file_path) VALUES ('40000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','가상 증빙','execution/30000000-0000-0000-0000-000000000001/test.txt');
 INSERT INTO storage.buckets(id,name,public) VALUES ('attachments','attachments',true);
+-- Another app sharing the project keeps public month-folder originals in attachments with its own policies.
+CREATE POLICY other_app_attachments_read ON storage.objects FOR SELECT USING(bucket_id='attachments');
+CREATE POLICY other_app_attachments_delete ON storage.objects FOR DELETE USING(bucket_id='attachments' AND auth.role()='authenticated');
 -- A known old app copy and an unrelated app sharing public must be distinguished.
 CREATE TABLE public.users (LIKE bf.users INCLUDING ALL);
 INSERT INTO public.users SELECT * FROM bf.users;

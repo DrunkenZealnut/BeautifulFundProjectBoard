@@ -1,4 +1,11 @@
--- Mixed legacy bucket becomes private; approved newsletter assets use a separate public bucket.
+-- Mixed legacy bucket is locked down by RLS; approved newsletter assets use a separate public bucket.
+-- attachments stays public=true: another app sharing this Supabase project published links to its
+-- original files as /object/public/attachments/YYYY-MM/<file>, and a private bucket breaks those URLs.
+-- Public-URL downloads bypass RLS, so BFPB keys still in attachments (board/, gallery/, execution/)
+-- stay reachable by exact URL until scripts/migrate_evidence.py moves them to private buckets.
+-- RLS (list, authenticated download, signed URL creation, writes) admits only:
+--  * anyone: read of the other app's top-level month folders (^YYYY-MM/<file>$), read-only;
+--  * active BFPB admin: read of registered BFPB keys. Nobody writes to attachments through RLS.
 BEGIN;
 ALTER TABLE bf.galleries ADD COLUMN IF NOT EXISTS thumbnail_bucket_id text NOT NULL DEFAULT 'attachments';
 CREATE TABLE IF NOT EXISTS bf.public_assets (
@@ -27,7 +34,7 @@ INSERT INTO storage.buckets(id,name,public) VALUES
  ('execution-evidence','execution-evidence',false),('project-files','project-files',false),
  ('organization-private','organization-private',false),('newsletter-assets','newsletter-assets',true)
  ON CONFLICT(id) DO UPDATE SET public=excluded.public;
-UPDATE storage.buckets SET public=false WHERE id='attachments';
+-- Do not change attachments.public here (see header).
 
 CREATE OR REPLACE FUNCTION bf.can_access_storage(bucket text,object_name text,access_mode text)
  RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
@@ -79,26 +86,29 @@ END $$;
 REVOKE ALL ON FUNCTION bf.can_access_storage(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION bf.can_access_storage(text,text,text) TO anon,authenticated;
 
--- Constrain existing broad policies only for this app's buckets; unrelated buckets keep their rules.
-DO $$ DECLARE p record; managed text:='bucket_id IN (''attachments'',''execution-evidence'',''project-files'',''organization-private'',''newsletter-assets'')';
- q text; c text; modifier text; clauses text;
-BEGIN
- FOR p IN SELECT * FROM pg_policies WHERE schemaname='storage' AND tablename='objects'
-  AND policyname NOT IN ('bf_storage_read','bf_storage_insert','bf_storage_update','bf_storage_delete','bf_storage_guard') LOOP
-  modifier:=CASE WHEN p.permissive='PERMISSIVE' THEN ' AND NOT ('||managed||')' ELSE ' OR ('||managed||')' END;
-  q:='('||COALESCE(p.qual,'true')||')'||modifier;
-  c:='('||COALESCE(p.with_check,p.qual,'true')||')'||modifier;
-  clauses:='';
-  IF p.cmd IN ('ALL','SELECT','UPDATE','DELETE') THEN clauses:=clauses||' USING ('||q||')'; END IF;
-  IF p.cmd IN ('ALL','INSERT','UPDATE') THEN clauses:=clauses||' WITH CHECK ('||c||')'; END IF;
-  EXECUTE format('ALTER POLICY %I ON storage.objects%s',p.policyname,clauses);
- END LOOP;
-END $$;
+-- Other apps' storage policies are never altered. RESTRICTIVE guards AND-combine with every
+-- permissive policy (including other apps' attachments policies), so managed buckets follow only
+-- bf.can_access_storage. Guards are per command so the read-only month-folder exception never
+-- reaches UPDATE/DELETE. Buckets outside the managed list are unaffected.
 DROP POLICY IF EXISTS bf_storage_guard ON storage.objects;
-CREATE POLICY bf_storage_guard ON storage.objects AS RESTRICTIVE FOR ALL TO PUBLIC
+DROP POLICY IF EXISTS bf_storage_guard_select ON storage.objects;
+CREATE POLICY bf_storage_guard_select ON storage.objects AS RESTRICTIVE FOR SELECT TO PUBLIC
  USING(bucket_id NOT IN ('attachments','execution-evidence','project-files','organization-private','newsletter-assets')
-  OR bf.can_access_storage(bucket_id,name,'read'))
+  OR (bucket_id='attachments' AND name ~ '^[0-9]{4}-(0[1-9]|1[0-2])/[^/]+$')
+  OR bf.can_access_storage(bucket_id,name,'read'));
+DROP POLICY IF EXISTS bf_storage_guard_insert ON storage.objects;
+CREATE POLICY bf_storage_guard_insert ON storage.objects AS RESTRICTIVE FOR INSERT TO PUBLIC
  WITH CHECK(bucket_id NOT IN ('attachments','execution-evidence','project-files','organization-private','newsletter-assets')
+  OR bf.can_access_storage(bucket_id,name,'write'));
+DROP POLICY IF EXISTS bf_storage_guard_update ON storage.objects;
+CREATE POLICY bf_storage_guard_update ON storage.objects AS RESTRICTIVE FOR UPDATE TO PUBLIC
+ USING(bucket_id NOT IN ('attachments','execution-evidence','project-files','organization-private','newsletter-assets')
+  OR bf.can_access_storage(bucket_id,name,'write'))
+ WITH CHECK(bucket_id NOT IN ('attachments','execution-evidence','project-files','organization-private','newsletter-assets')
+  OR bf.can_access_storage(bucket_id,name,'write'));
+DROP POLICY IF EXISTS bf_storage_guard_delete ON storage.objects;
+CREATE POLICY bf_storage_guard_delete ON storage.objects AS RESTRICTIVE FOR DELETE TO PUBLIC
+ USING(bucket_id NOT IN ('attachments','execution-evidence','project-files','organization-private','newsletter-assets')
   OR bf.can_access_storage(bucket_id,name,'write'));
 DROP POLICY IF EXISTS bf_storage_read ON storage.objects;
 CREATE POLICY bf_storage_read ON storage.objects FOR SELECT TO authenticated USING(bf.can_access_storage(bucket_id,name,'read'));
