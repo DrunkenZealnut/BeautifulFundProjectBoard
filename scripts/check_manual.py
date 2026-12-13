@@ -3,7 +3,7 @@
 F-17: 관리시스템 사용 매뉴얼 검사
 
 docs/manual/관리시스템.md 를 index.html 과 대조한다. 매뉴얼이 화면 변경으로
-모르는 사이에 낡지 않게 하는 장치다 (설계: docs/02-design/features/관리시스템-사용-매뉴얼.design.md §7).
+모르는 사이에 낡지 않게 하는 장치다 (설계: docs/archive/2026-10/관리시스템-사용-매뉴얼/관리시스템-사용-매뉴얼.design.md §7).
 
   M1 라벨      「…」로 적은 화면 글자가 index.html 에 있는가 (… 는 바뀌는 값)
   M2 앵커      문서 안 링크와 HELP_ANCHORS 가 실제 헤딩을 가리키는가
@@ -176,7 +176,9 @@ def check(manual_path, app_path, strict=False):
         return 2
     lines = mp.read_text(encoding='utf-8').split('\n')
     app = ap.read_text(encoding='utf-8')
-    app_norm = norm(app)
+    # 화면 문구는 index.html이 불러오는 assets/js 모듈에도 있다(예: 세금 안내 BF.tax) — M1 라벨 대조에만 더한다
+    modules = [ap.parent / src for src in re.findall(r'<script src="(assets/js/[\w.-]+\.js)"></script>', app)]
+    app_norm = norm(app + ''.join('\n' + m.read_text(encoding='utf-8') for m in modules if m.is_file()))
     fails, warns = [], []
     stats = {'라벨': 0, '링크': 0, '개인정보': 0, '표기': 0}
 
@@ -192,7 +194,7 @@ def check(manual_path, app_path, strict=False):
                 stats['라벨'] += 1
                 missing = [f for f in frags if f not in app_norm]
                 if missing:
-                    fails.append(f'M1 라벨   L{n} 「{mask_pii(label)}」 — index.html에 없음 (조각 "{mask_pii(missing[0])}")')
+                    fails.append(f'M1 라벨   L{n} 「{mask_pii(label)}」 — index.html·화면 모듈에 없음 (조각 "{mask_pii(missing[0])}")')
         for bang, target in LINK_RE.findall(line):        # M2·M6
             stats['링크'] += 1
             if bang:
@@ -214,9 +216,10 @@ def check(manual_path, app_path, strict=False):
     for key, s in anchors.items():
         if s not in slugs:
             fails.append(f'M2 앵커   HELP_ANCHORS[{key}] = {s} — 해당 헤딩 없음')
-    for target in sorted(set(re.findall(r"\bgo\('([^']+)'\)", app))):  # 「목차」처럼 드로어가 고정으로 가는 절
+    # 「목차」처럼 드로어가 고정으로 가는 절, 화면 안 「❓ 자세한 안내」가 여는 절(helpBus.openAt)
+    for call, target in sorted(set(re.findall(r"\b(go|openAt\?\.)\('([^']+)'\)", app))):
         if target not in slugs:
-            fails.append(f"M2 앵커   go('{target}') — 해당 헤딩 없음")
+            fails.append(f"M2 앵커   {call.rstrip('?.')}('{target}') — 해당 헤딩 없음")
     modules, budget_tabs, admin_tabs = context_groups(app)
     for name, items, marker in [('메뉴 모듈', modules, None), ('예산 탭', budget_tabs, 'budgetTab'),
                                 ('관리자 탭', admin_tabs, 'adminTab')]:
@@ -334,9 +337,12 @@ def selftest():
     case('헤딩 slug 보조 (링크·강조·코드·펜스·닫는 #·중복 -2)', hs == ['링크-굵게-코드-제목', '요약', '요약-1', '요약-2'])
 
     # check() 규칙별 탐지 — 임시 매뉴얼·앱 픽스처. HELP_MANUAL_URL은 실제 추적 파일을 가리켜 M8을 통과시킨다
-    def run(md_text, app_text, strict=False):
+    def run(md_text, app_text, strict=False, files=None):
         with tempfile.TemporaryDirectory() as d:
             mp, ap = Path(d) / 'manual.md', Path(d) / 'app.html'
+            for rel, text in (files or {}).items():
+                (Path(d) / rel).parent.mkdir(parents=True, exist_ok=True)
+                (Path(d) / rel).write_text(text, encoding='utf-8')
             mp.write_text(md_text, encoding='utf-8')
             ap.write_text(app_text, encoding='utf-8')
             buf = io.StringIO()
@@ -353,6 +359,9 @@ def selftest():
                      "const renderDash = () => null;", "const toToc = () => go('목차');", ''])
     rc, out = run(md, app)
     case('픽스처 기준 PASS (인코딩 앵커·https·주석 안 라벨·src)', rc == 0 and 'RESULT: PASS (FAIL 0 ' in out and '라벨 1 ·' in out and '맥락 1/1' in out)
+    rc, out = run(md + '「모듈에만 있는 문구」\n', app + '<script src="assets/js/screen.js"></script>\n',
+                  files={'assets/js/screen.js': "const t = '모듈에만 있는 문구';"})
+    case('M1 앱이 불러오는 화면 모듈 문구는 인정', rc == 0 and 'RESULT: PASS (FAIL 0 ' in out)
     nfd_app = app.replace(DEFAULT_MANUAL, unicodedata.normalize('NFD', DEFAULT_MANUAL))
     for name, runs, want, unwanted in [
         ('M1 라벨 없음', [(md + '「없는 버튼」\n', app)], ['FAIL M1 라벨'], []),
@@ -366,6 +375,8 @@ def selftest():
           (md, app + "const [budgetTab, setBudgetTab] = useState('dashboard');\n")],
          ['메뉴 모듈 목록을 읽지 못함', '예산 탭 목록을 읽지 못함'], []),
         ('M2 고정 이동 go()', [(md, app + "const toNope = () => go('없는-절');\n")], ["go('없는-절') — 해당 헤딩 없음"], []),
+        ('M1 불러오지 않는 모듈 문구는 인정 안 함', [(md + '「모듈에만 있는 문구」\n', app)], ['FAIL M1 라벨'], []),
+        ('M2 화면 안내 openAt()', [(md, app + "const toTax = () => helpBus.openAt?.('없는-안내');\n")], ["openAt('없는-안내') — 해당 헤딩 없음"], []),
         ('M4 개인정보는 가려서 보고', [(md + '문의 010-1234-5678\n', app)], ['FAIL M4 개인정보'], ['1234-5678']),
         ('M1 진단도 개인정보를 가림', [(md + '「문의 010-1234-5678」\n', app)], ['FAIL M1 라벨', '010…'], ['1234-5678']),
         ('M5 재단 표기', [(md + '아름다운 재단의 지원\n', app)], ['FAIL M5 표기'], []),

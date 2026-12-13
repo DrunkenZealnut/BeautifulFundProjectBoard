@@ -2420,6 +2420,7 @@
 
     <script src="assets/js/access.js"></script>
     <script src="assets/js/private-files.js"></script>
+    <script src="assets/js/execution-tax.js"></script>
     <script src="assets/js/auth-client.js"></script>
     <script src="assets/js/local-client.js"></script>
     <script>
@@ -4623,7 +4624,7 @@
         // 도움말 상태는 루트 컴포넌트 밖에 둔다. 루트 상태로 두면 열고 닫을 때마다 루트가 다시 그려지고,
         // 루트 안에서 정의된 컴포넌트(댓글·갤러리 상세 등)가 새로 마운트되어 쓰던 내용이 사라진다
         const helpBus = {
-            open: false, btn: null, toggle: null, listeners: new Set(),
+            open: false, btn: null, toggle: null, openAt: null, listeners: new Set(),
             setOpen(open) { this.open = open; this.listeners.forEach(l => l(open)); }
         };
         function HelpButton() {
@@ -4672,13 +4673,19 @@
                 }
             };
             // 로그아웃 등으로 사라지면 버스를 되돌린다 — 다시 로그인했을 때 버튼이 열린 상태로 시작하지 않게
-            useEffect(() => () => { helpBus.toggle = null; helpBus.setOpen(false); }, []);
+            useEffect(() => () => { helpBus.toggle = null; helpBus.openAt = null; helpBus.setOpen(false); }, []);
             // 헤더 버튼이 부르는 토글 — 렌더마다 최신 상태·맥락을 쥔 함수로 바꿔 끼운다
             useEffect(() => {
                 helpBus.toggle = () => {
                     if (open) { close(); return; }
                     show(true);
                     go(HELP_ANCHORS[helpKey] || null);
+                    if (doc.status === 'idle' || doc.status === 'error') load();
+                };
+                // 화면 안 「자세한 안내」 링크 — 맥락 절이 아니라 지정한 절로 연다
+                helpBus.openAt = (slug) => {
+                    if (!open) show(true);
+                    go(slug);
                     if (doc.status === 'idle' || doc.status === 'error') load();
                 };
             });
@@ -4753,6 +4760,108 @@
                             </>)}
                     </div>
                 </aside>
+            );
+        }
+
+        // ── F-18: 집행 세금·공제 입력 ─────────────────────────────────
+        // 루트 밖에 둔다 — 루트 안에서 정의하면 입력할 때마다 새로 마운트되어 입력란 포커스를 잃는다.
+        // 계산·증빙·안내 규칙은 assets/js/execution-tax.js(BF.tax) 하나로 (단위 테스트 대상)
+        function TaxFields({ value, onChange, execution }) {
+            const tax = BF.tax;
+            const form = value || tax.emptyForm();
+            const suggested = tax.suggestType(execution);
+            const [collapsed, setCollapsed] = useState(null); // null = 자동(인건비성 계정이거나 입력값이 있으면 펼침)
+            const isOpen = collapsed === null ? (!!form.income_type || tax.TAX_TYPES.includes(execution?.type)) : !collapsed;
+            const set = (patch) => onChange({ ...form, ...patch });
+            const amountText = parseInput(execution?.amount ?? '');
+            const rec = tax.record(form, execution?.amount);
+            const summary = tax.summarize(rec);
+            const calc = form.income_type ? tax.calculate(form.income_type, form.gross_amount || amountText, form.work_days) : null;
+            const pickType = (type) => set({ income_type: type, gross_amount: form.gross_amount || amountText });
+            const numField = (key, labelText, hint) => (
+                <div className="form-group">
+                    <label>{labelText}</label>
+                    <input type="text" inputMode="numeric" value={fmtInput(form[key])} placeholder={hint || ''}
+                        onChange={e => set({ [key]: parseInput(e.target.value) })} />
+                </div>
+            );
+            const guideLines = form.income_type ? tax.guide(form.income_type)
+                : ['강사비·자문비·인건비처럼 개인에게 주면서 세금을 떼는 건이면 「소득 종류」를 고르세요. 업체에 결제하고 세금계산서·카드전표를 받은 건은 「해당 없음」입니다.', ...tax.guide('')];
+            return (
+                <div style={{ marginTop: '24px', border: '1px solid #E2E0DD', borderRadius: '8px', background: '#FFFDF7' }}>
+                    <button type="button" onClick={() => setCollapsed(isOpen)} aria-expanded={isOpen}
+                        style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '12px 16px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '15px', fontWeight: '600', color: '#134E42', textAlign: 'left' }}>
+                        <span>🧾 세금·공제 (원천징수)</span>
+                        <span style={{ fontSize: '12px', fontWeight: '400', color: '#6B6560' }}>{form.income_type ? tax.label(form.income_type) : '해당 없음'} {isOpen ? '▲' : '▼'}</span>
+                    </button>
+                    {isOpen && (
+                        <div style={{ padding: '0 16px 16px' }}>
+                            <div className="form-grid">
+                                <div className="form-group">
+                                    <label>소득 종류</label>
+                                    <select value={form.income_type} onChange={e => e.target.value ? pickType(e.target.value) : onChange(tax.emptyForm())}>
+                                        <option value="">해당 없음 (업체 결제·세금계산서 등)</option>
+                                        {tax.TYPES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+                                    </select>
+                                    {!form.income_type && suggested && (
+                                        <button type="button" className="btn btn-secondary" style={{ marginTop: '6px', fontSize: '12px', padding: '3px 10px' }}
+                                            onClick={() => pickType(suggested)}>추천: {tax.label(suggested)}</button>
+                                    )}
+                                </div>
+                                {form.income_type && numField('gross_amount', '지급총액 (세전)', '공제 전 금액')}
+                                {form.income_type === 'daily' && numField('work_days', '근무일수', '일')}
+                                {form.income_type && numField('income_tax', '소득세')}
+                                {form.income_type && numField('local_tax', '지방소득세')}
+                                {form.income_type === 'earned' && numField('insurance_employee', '사회보험 근로자분', '국민연금·건강·장기요양·고용')}
+                            </div>
+                            {calc && (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+                                    {!calc.manual && (
+                                        <button type="button" className="btn btn-secondary" style={{ fontSize: '12px', padding: '4px 12px' }}
+                                            onClick={() => set({ gross_amount: form.gross_amount || amountText, income_tax: String(calc.income_tax), local_tax: String(calc.local_tax) })}>
+                                            🧮 자동 계산
+                                        </button>
+                                    )}
+                                    <span style={{ fontSize: '12px', color: '#6B6560' }}>{calc.basis}</span>
+                                </div>
+                            )}
+                            {summary && (
+                                <div style={{ marginTop: '10px', fontSize: '13px' }}>
+                                    <div>공제 합계 <strong>{fmt(summary.deductions)}원</strong>{summary.net != null && <> · 실지급액 <strong>{fmt(summary.net)}원</strong></>}</div>
+                                    {summary.notes.map((n, i) => (
+                                        <div key={i} style={{ marginTop: '4px', color: n.level === 'warn' ? '#B45309' : '#2B6CB0' }}>{n.level === 'warn' ? '⚠️' : '💡'} {n.text}</div>
+                                    ))}
+                                </div>
+                            )}
+                            <div style={{ marginTop: '12px', padding: '10px 12px', background: 'rgba(27, 107, 90, 0.08)', borderRadius: '6px', fontSize: '12.5px', lineHeight: '1.7' }}>
+                                <strong>📖 안내</strong>
+                                <ul style={{ margin: '4px 0 0', paddingLeft: '18px' }}>{guideLines.map((line, i) => <li key={i}>{line}</li>)}</ul>
+                                {form.income_type && <div style={{ marginTop: '4px' }}>필요 증빙: {tax.documents(rec).join(', ')} (증빙 목록에 함께 나옵니다)</div>}
+                                <button type="button" className="btn btn-secondary" style={{ marginTop: '8px', fontSize: '12px', padding: '3px 10px' }}
+                                    onClick={() => helpBus.openAt?.('4211-세금공제-입력')}>❓ 자세한 안내</button>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+        // 집행내역 한 줄 요약. 세금 정보가 없는 인건비성 건은 입력을 권한다
+        function TaxSummary({ execution }) {
+            const summary = BF.tax.summarize(execution);
+            if (!summary) {
+                return BF.tax.suggestType(execution)
+                    ? <div className="execution-meta" style={{ color: '#9C9690' }}><span>🧾 세금 정보 없음 · 「✏️ 수정」에서 입력</span></div>
+                    : null;
+            }
+            const warns = summary.notes.filter(n => n.level === 'warn');
+            return (
+                <div className="execution-meta">
+                    <span>🧾 {BF.tax.label(execution.income_type)}</span>
+                    {summary.gross != null && <span>지급총액 {fmt(summary.gross)}원</span>}
+                    <span>공제 {fmt(summary.deductions)}원</span>
+                    {summary.net != null && <span>실지급액 {fmt(summary.net)}원</span>}
+                    {warns.length > 0 && <span style={{ color: '#B45309' }}>⚠️ {warns[0].text}{warns.length > 1 ? ` 외 ${warns.length - 1}건` : ''}</span>}
+                </div>
             );
         }
 
@@ -4874,6 +4983,7 @@
             const requirePermission = action => { if (can(action)) return true; alert('이 작업을 수행할 권한이 없습니다.'); return false; };
             const [directory, setDirectory] = useState({});
             const [capabilities, setCapabilities] = useState(null);
+            const taxEnabled = !!capabilities?.execution_tax; // F-18 세금 열이 DB에 있을 때만 입력·저장
             const [dataProjectId, setDataProjectId] = useState(null);
             const checked = async query => { const result = await query; if (result.error) throw new Error('자료를 불러오거나 저장하지 못했습니다. 권한과 연결 상태를 확인해주세요.'); return result.data; };
             const commentQuery = (parentType, parentId) => {
@@ -5614,7 +5724,8 @@
                 amount: '',
                 payment_method: '',
                 execution_date: new Date().toISOString().split('T')[0],
-                recipient: ''
+                recipient: '',
+                tax: BF.tax.emptyForm()
             });
             const [formData, setFormData] = useState(emptyExecutionForm);
             const resetRegisterForm = () => {
@@ -5974,13 +6085,12 @@
             const [calcMode, setCalcMode] = useState('single'); // single | multi
 
             // 예산관리 helper functions
-            // 원천징수 계산: 원단위 절사 (국세, 지방세 따로 계산 후 절사)
+            // 원천징수 계산: 국세·지방세를 따로 계산해 10원 미만 절사 — 집행 세금 입력(F-18)과 같은 규칙(BF.tax)
             const calculateWithholdingTax = (amount) => {
                 if (amount <= CONFIG.WITHHOLDING_THRESHOLD) {
                     return { income: 0, local: 0, total: 0, net: amount, taxable: false };
                 }
-                const incomeTax = Math.floor(amount * CONFIG.INCOME_TAX_RATE);   // 국세: 8% 후 원단위 절사
-                const localTax = Math.floor(incomeTax * CONFIG.LOCAL_TAX_RATE);  // 지방세: 국세의 10% 후 원단위 절사
+                const { income_tax: incomeTax, local_tax: localTax } = BF.tax.calculate('other', amount);
                 return {
                     income: incomeTax,
                     local: localTax,
@@ -6049,6 +6159,9 @@
 
                 return docs;
             };
+
+            // 세금 입력(F-18)에 따른 신고·납부 증빙을 계정별 필요 서류 뒤에 붙인다
+            const withTaxDocs = (docs, taxRecord) => (taxEnabled && taxRecord ? [...new Set([...docs, ...BF.tax.documents(taxRecord)])] : docs);
 
             // 계좌이체 증빙 슬롯 이름: 유형별 필수 서류 중 이체 항목, 없으면 '이체확인증' (F-14)
             const pickTransferDocName = (type) =>
@@ -10122,6 +10235,11 @@
                                         )}
                                     </div>
 
+                                    {taxEnabled && (
+                                        <TaxFields value={formData.tax} onChange={tax => setFormData(f => ({ ...f, tax }))}
+                                            execution={{ type: formData.type, budget_item_id: formData.budget_item_id, budget_item_name: formData.budget_item_name, amount: formData.amount }} />
+                                    )}
+
                                     {/* 필요 서류 첨부 */}
                                     {formData.type && formData.payment_method && (
                                         <div style={{
@@ -10135,7 +10253,7 @@
                                                 📄 필요 증빙서류
                                             </h4>
                                             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                                {getRequiredDocuments(formData.type, formData.payment_method).map((doc, index) => {
+                                                {withTaxDocs(getRequiredDocuments(formData.type, formData.payment_method), BF.tax.record(formData.tax, formData.amount)).map((doc, index) => {
                                                     const attachedFile = formDocFiles[doc] || (doc === autoDocName ? formPdfEvidence.file : null);
                                                     return (
                                                         <div key={index} style={{
@@ -10234,7 +10352,8 @@
                                                         recipient: formData.recipient,
                                                         status: 'pending',
                                                         created_by: currentUser.id,
-                                                        project_id: activeProject?.id || null
+                                                        project_id: activeProject?.id || null,
+                                                        ...(taxEnabled ? BF.tax.toColumns(formData.tax) : {})
                                                     };
 
                                                     void 0;
@@ -10295,7 +10414,7 @@
                                                     const pdfFee = formPdfEvidence?.parsed?.fee || 0;
                                                     if (inserted?.id && pdfFee > 0 && confirm(`이체수수료 ${fmt(pdfFee)}원을 같은 예산항목으로 추가 등록할까요?`)) {
                                                         try {
-                                                            const feeData = { ...insertData, amount: pdfFee, recipient: '신한은행', description: `이체수수료 · ${insertData.description}` };
+                                                            const feeData = { ...insertData, ...(taxEnabled ? BF.tax.toColumns(BF.tax.emptyForm()) : {}), amount: pdfFee, recipient: '신한은행', description: `이체수수료 · ${insertData.description}` };
                                                             const { data: feeInserted, error: feeError } = await supabase
                                                                 .from('budget_executions').insert([feeData]).select().single();
                                                             if (feeError) throw feeError;
@@ -11461,7 +11580,7 @@
                                     {executionDocsLoaded && (() => {
                                         const missingDocs = (data?.budgetExecutions || []).filter(e => {
                                             if (!DOCUMENT_RULES[e.type]) return false;
-                                            const required = getRequiredDocuments(e.type, e.payment_method);
+                                            const required = withTaxDocs(getRequiredDocuments(e.type, e.payment_method), e);
                                             return required.some(doc => !executionDocsMap[e.id]?.[doc]?.file_name);
                                         });
                                         return missingDocs.length > 0 ? (
@@ -11581,7 +11700,7 @@
                                             const si = EXECUTION_STATUS[execution.status] || EXECUTION_STATUS.pending;
                                             const isEditing = editingExecution?.id === execution.id;
                                             const isDeleteConfirm = executionDeleteId === execution.id;
-                                            const requiredDocs = getRequiredDocuments(execution.type, execution.payment_method);
+                                            const requiredDocs = withTaxDocs(getRequiredDocuments(execution.type, execution.payment_method), execution);
                                             const execDocs = executionDocsMap[execution.id] || {};
                                             // 필수 목록에 없는 문서명(예: 규칙 없는 유형에 첨부된 '이체확인증')도 표시 (F-14)
                                             const extraDocs = Object.entries(execDocs).filter(([name, rec]) => !requiredDocs.includes(name) && rec?.file_name);
@@ -11673,6 +11792,12 @@
                                                         <input className="form-input" type="text" value={executionEditForm.notes || ''}
                                                             onChange={e => setExecutionEditForm(f => ({ ...f, notes: e.target.value }))} placeholder="비고 (선택사항)" />
                                                     </div>
+                                                    {taxEnabled && (
+                                                        <div style={{ marginBottom: '12px' }}>
+                                                            <TaxFields value={executionEditForm.tax} onChange={tax => setExecutionEditForm(f => ({ ...f, tax }))}
+                                                                execution={{ type: executionEditForm.type, budget_item_id: executionEditForm.budget_item_id, budget_item_name: executionEditForm.budget_item_name, amount: executionEditForm.amount }} />
+                                                        </div>
+                                                    )}
                                                     <div style={{ display: 'flex', gap: '8px' }}>
                                                         <button className="btn btn-primary" style={{ fontSize: '13px' }}
                                                             onClick={handleUpdateExecution} disabled={executionSaving}>
@@ -11706,10 +11831,11 @@
                                                     <span>🏷️ {execution.category_name} {'>'} {execution.subcategory_name}</span>
                                                     {execution.recipient && <span>👤 {execution.recipient}</span>}
                                                 </div>
+                                                {taxEnabled && <TaxSummary execution={execution} />}
                                                 {/* 수정/삭제/승인 버튼 */}
                                                 <div style={{ display: 'flex', gap: '6px', marginTop: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                                                     {BF.access.canEditExecution(currentUser, execution) && (<button className="btn btn-secondary" style={{ fontSize: '11px', padding: '3px 10px' }}
-                                                        onClick={() => { if (!BF.access.canEditExecution(currentUser, execution)) return; setEditingExecution(execution); setExecutionEditForm({ subcategory_id: execution.subcategory_id || '', subcategory_name: execution.subcategory_name || '', category_name: execution.category_name || '', budget_item_id: execution.budget_item_id || '', budget_item_name: execution.budget_item_name || '', type: execution.type || '', amount: execution.amount, payment_method: execution.payment_method, execution_date: execution.execution_date, recipient: execution.recipient || '', description: execution.description || '', notes: execution.notes || '' }); }}>
+                                                        onClick={() => { if (!BF.access.canEditExecution(currentUser, execution)) return; setEditingExecution(execution); setExecutionEditForm({ subcategory_id: execution.subcategory_id || '', subcategory_name: execution.subcategory_name || '', category_name: execution.category_name || '', budget_item_id: execution.budget_item_id || '', budget_item_name: execution.budget_item_name || '', type: execution.type || '', amount: execution.amount, payment_method: execution.payment_method, execution_date: execution.execution_date, recipient: execution.recipient || '', description: execution.description || '', notes: execution.notes || '', tax: BF.tax.fromRecord(execution) }); }}>
                                                         ✏️ 수정
                                                     </button>)}
                                                     {currentUser?.role === 'admin' && (
@@ -12307,7 +12433,8 @@
                         execution_date: executionEditForm.execution_date,
                         recipient: executionEditForm.recipient || '',
                         description: executionEditForm.description || '',
-                        notes: executionEditForm.notes || null
+                        notes: executionEditForm.notes || null,
+                        ...(taxEnabled ? BF.tax.toColumns(executionEditForm.tax) : {})
                     }).eq('id', editingExecution.id);
                     if (error) throw error;
                     setEditingExecution(null);
@@ -12362,6 +12489,11 @@
                     '금액(원)': e.amount || 0,
                     ...(can('pii.read') ? { '결제방법': e.payment_method || '' } : {}),
                     ...(can('pii.read') ? { '수급자': e.recipient || '' } : {}),
+                    ...(taxEnabled && can('pii.read') ? {
+                        '소득종류': e.income_type ? BF.tax.label(e.income_type) : '',
+                        '지급총액': e.gross_amount ?? '', '소득세': e.income_tax ?? '', '지방소득세': e.local_tax ?? '',
+                        '사회보험근로자분': e.insurance_employee ?? '', '실지급액': BF.tax.summarize(e)?.net ?? ''
+                    } : {}),
                     '상태': EXECUTION_STATUS[e.status]?.label || e.status || ''
                 }));
                 const ws = window.XLSX.utils.json_to_sheet(rows);
@@ -12717,8 +12849,8 @@
                     const expenseDeduction = Math.floor(amount * expenseRate / 100);
                     const taxableIncome = amount - expenseDeduction;
                     const isExempt = taxableIncome <= 50000;
-                    const incomeTax = isExempt ? 0 : Math.floor(taxableIncome * 0.2);
-                    const localTax = isExempt ? 0 : Math.floor(incomeTax * 0.1);
+                    const incomeTax = isExempt ? 0 : Math.floor(taxableIncome / 50) * 10; // 20%, 10원 미만 절사
+                    const localTax = isExempt ? 0 : Math.floor(incomeTax / 100) * 10;
                     const totalTax = incomeTax + localTax;
                     const netPayment = amount - totalTax;
                     return { amount, expenseDeduction, taxableIncome, isExempt, incomeTax, localTax, totalTax, netPayment };

@@ -97,7 +97,9 @@ CREATE OR REPLACE FUNCTION bf.app_capabilities() RETURNS jsonb
   'comment_shape',CASE WHEN EXISTS(SELECT 1 FROM information_schema.columns
     WHERE table_schema='bf' AND table_name='comments' AND column_name='parent_type') THEN 'typed_parent' ELSE 'foreign_keys' END,
   'comment_author_name',EXISTS(SELECT 1 FROM information_schema.columns
-    WHERE table_schema='bf' AND table_name='comments' AND column_name='author_name')) END
+    WHERE table_schema='bf' AND table_name='comments' AND column_name='author_name'),
+  'execution_tax',EXISTS(SELECT 1 FROM information_schema.columns
+    WHERE table_schema='bf' AND table_name='budget_executions' AND column_name='income_type')) END
 $$;
 
 CREATE OR REPLACE FUNCTION bf.guard_execution_fields() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $$
@@ -110,9 +112,11 @@ BEGIN
   ELSE
    IF OLD.status<>'pending' OR OLD.created_by IS DISTINCT FROM bf.active_user_id()
     OR (to_jsonb(NEW)-ARRAY['description','amount','payment_method','execution_date','recipient','notes',
-     'subcategory_id','subcategory_name','category_name','budget_item_id','budget_item_name','type','updated_at'])
+     'subcategory_id','subcategory_name','category_name','budget_item_id','budget_item_name','type','updated_at',
+     'income_type','gross_amount','income_tax','local_tax','insurance_employee','work_days'])
      IS DISTINCT FROM (to_jsonb(OLD)-ARRAY['description','amount','payment_method','execution_date','recipient','notes',
-     'subcategory_id','subcategory_name','category_name','budget_item_id','budget_item_name','type','updated_at']) THEN
+     'subcategory_id','subcategory_name','category_name','budget_item_id','budget_item_name','type','updated_at',
+     'income_type','gross_amount','income_tax','local_tax','insurance_employee','work_days']) THEN
     RAISE EXCEPTION 'Execution fields forbidden' USING ERRCODE='42501'; END IF;
   END IF;
  END IF;

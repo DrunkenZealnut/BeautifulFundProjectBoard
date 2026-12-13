@@ -11,11 +11,13 @@ PID='20000000-0000-0000-0000-000000000001'
 class Remote:
     url='https://virtual.supabase.co'
     key='PRIVATE_SERVICE_KEY'
-    def __init__(self): self.calls=[]
+    def __init__(self):
+        self.calls=[]
+        self.definitions={'comments':{'properties':{'board_id':{},'author_name':{}}}}
     def request(self,method,path,**options):
         self.calls.append((method,path,options))
         if '/users?' in path:return [{'id':UID,'name':'가상 관리자','role':'admin','is_active':True,'username':'virtual','email':'virtual@example.test'}]
-        if path=='/rest/v1/':return {'definitions':{'comments':{'properties':{'board_id':{},'author_name':{}}}}}
+        if path=='/rest/v1/':return {'definitions':self.definitions}
         if '/projects' in path:return [{'id':PID,'name':'가상 사업'}]
         if '/budget_executions' in path:return [{'id':'virtual-execution','project_id':PID,'amount':12000}]
         return []
@@ -86,6 +88,12 @@ class LocalAppTests(unittest.TestCase):
     def test_known_directory_rpc_works_without_production_policy_cutover(self):
         status,_,body=self.request('/rest/v1/rpc/user_directory','POST',json.dumps({'project_uuid':PID}),{'Content-Type':'application/json'})
         self.assertEqual(status,200);self.assertEqual(json.loads(body),[{'id':UID,'name':'가상 관리자'}])
+    def test_capabilities_report_execution_tax_columns_only_when_present(self):
+        status,_,body=self.request('/rest/v1/rpc/app_capabilities','POST','{}',{'Content-Type':'application/json'})
+        self.assertEqual(status,200);self.assertEqual(json.loads(body),{'comment_shape':'foreign_keys','comment_author_name':True,'execution_tax':False})
+        self.remote.definitions={**self.remote.definitions,'budget_executions':{'properties':{'amount':{},'income_type':{}}}}
+        try:self.assertTrue(json.loads(self.request('/rest/v1/rpc/app_capabilities','POST','{}',{'Content-Type':'application/json'})[2])['execution_tax'])
+        finally:self.remote.definitions={'comments':{'properties':{'board_id':{},'author_name':{}}}}
     def test_missing_public_asset_table_is_explicitly_empty(self):
         status,_,body=self.request('/rest/v1/public_assets?select=file_path')
         self.assertEqual(status,200);self.assertEqual(json.loads(body),[])

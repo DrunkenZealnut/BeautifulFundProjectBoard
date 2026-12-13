@@ -2,7 +2,7 @@
 """
 promo.py — 홍보콘텐츠 생성시스템 단일 CLI
 
-  render      HTML → PNG / PDF(+preview)  (Playwright Chromium, 오프라인)
+  render      HTML → PNG / PDF(+preview)  (Playwright Chromium, 오프라인) · promo-motion 메타가 있으면 비율별 MP4 + 대표 이미지(ffmpeg)
   fill        슬롯 YAML + 템플릿 HTML → HTML  (미니 머스타시, 슬롯 길이 경고)
   check       산출물 검사 (R0 brief · R1 PII+denylist · R2 deprecated · R3 credit(exempt) · R4 금액 · R4b 예산 검산 · R5 날짜 · R6 단체명 · R7 빈 슬롯 · R8 facts 경로 · R8b 실적 인용 · R9 필수 절 · final_from)
   index       out/*/brief.md → out/INDEX.md
@@ -202,13 +202,23 @@ def cmd_fill(args) -> int:
         tpl = tpl_path.read_text(encoding="utf-8")
         slots = dict(data.get("slots") or {})
         raw = dict(data.get("raw") or {})
-        # 로고/이미지 슬롯: 경로가 실제 파일이면 절대 file:// 로, 아니면 빈 값(폴백 블록 활성)
+
+        # 로고/이미지 슬롯: 경로가 실제 파일이면 절대 file:// 로, 아니면 빈 값(폴백 블록 활성). 목록 항목 안(sessions[].photo)도 같게
+        def _asset(key, v):
+            if not (isinstance(v, str) and (key.startswith("logo_") or key.startswith("photo"))):
+                return v
+            if not v:
+                return ""
+            p = (yml.parent / v).resolve() if not Path(v).is_absolute() else Path(v)
+            if not p.exists():
+                eprint(f"WARN {yml.name}: {key} 파일 없음 → 폴백 ({v})")
+            return p.as_uri() if p.exists() else ""
+
         for k, v in list(slots.items()):
-            if isinstance(v, str) and (k.startswith("logo_") or k.startswith("photo")):
-                p = (yml.parent / v).resolve() if not Path(v).is_absolute() else Path(v)
-                slots[k] = p.as_uri() if p.exists() else ""
-                if not p.exists() and v:
-                    eprint(f"WARN {yml.name}: {k} 파일 없음 → 폴백 ({v})")
+            if isinstance(v, list):
+                slots[k] = [{ik: _asset(ik, iv) for ik, iv in item.items()} if isinstance(item, dict) else item for item in v]
+            else:
+                slots[k] = _asset(k, v)
         ctx = {**slots, **{k: v for k, v in raw.items()}, "variant": data.get("variant", ""), "page": data.get("page", 1)}
         html_out = mustache(tpl, [ctx])
         # raw 슬롯은 이스케이프 없이 (템플릿에서 {{{key}}} 사용 권장, 안전장치로 재치환)
@@ -235,6 +245,55 @@ def _meta(html_text: str, name: str) -> str | None:
     return m.group(1) if m else None
 
 
+def _render_motion(browser, f: Path, size: str, duration: float, poster_at: float, dest_dir: Path, args) -> None:
+    """promo-motion HTML → <이름>-<w>x<h>.mp4 + -poster.png(promo-poster 시각) + -end.png(마지막 장면).
+    CSS 애니메이션을 모두 멈추고 프레임마다 currentTime 을 맞춰 찍는다 — 실시간 녹화와 달리 끊김·속도 편차가 없다."""
+    import shutil
+    import subprocess
+    import tempfile
+    w, h = (int(x) for x in size.lower().split("x"))
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    stem = f"{f.stem}-{w}x{h}"
+    ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=1)
+    page = ctx.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        page.goto(f.as_uri() + "?render=1", wait_until="load", timeout=args.timeout)   # ?render: 템플릿이 배치를 창 비율로 고르고 자동 재생을 끈다
+        page.evaluate("document.fonts.ready")
+        page.wait_for_function('document.fonts.status === "loaded"', timeout=args.timeout)
+        page.wait_for_function("Array.from(document.images).every(i => i.complete)", timeout=args.timeout)
+        if not page.evaluate('document.fonts.check("16px Pretendard")'):
+            eprint(f"WARN {f.name}: Pretendard 미로드 → 시스템 폰트 폴백")
+        n_anim = page.evaluate("document.getAnimations().map(a => a.pause()).length")
+        seek = "t => document.getAnimations().forEach(a => { a.currentTime = t; })"
+        clip = {"x": 0, "y": 0, "width": w, "height": h}
+        page.evaluate(seek, poster_at * 1000)
+        page.screenshot(path=str(dest_dir / f"{stem}-poster.png"), clip=clip)
+        page.evaluate(seek, duration * 1000 - 1)
+        page.screenshot(path=str(dest_dir / f"{stem}-end.png"), clip=clip)
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            eprint(f"WARN {f.name}: ffmpeg 없음 → MP4 생략, 대표 이미지만")
+            print(f"render {f.name} → {stem}-poster.png, {stem}-end.png")
+            return
+        fps = args.fps
+        with tempfile.TemporaryDirectory() as td:
+            for i in range(int(round(duration * fps))):
+                page.evaluate(seek, i * 1000 / fps)
+                page.screenshot(path=f"{td}/f{i:05d}.jpg", type="jpeg", quality=93, clip=clip)
+            mp4 = dest_dir / f"{stem}.mp4"
+            # JPEG 프레임은 전 범위(yuvj420p)라 그대로 두면 일부 플레이어가 색을 들뜨게 보인다 → 제한 범위 yuv420p 로 변환
+            subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-framerate", str(fps), "-i", f"{td}/f%05d.jpg",
+                            "-vf", "scale=in_range=full:out_range=tv,format=yuv420p", "-color_range", "tv",
+                            "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-movflags", "+faststart", str(mp4)], check=True)
+        print(f"render {f.name} → {mp4.name} ({w}x{h}, {duration:g}초 @{fps}fps, 애니메이션 {n_anim}개), {stem}-poster.png, {stem}-end.png")
+        if errors:
+            eprint(f"WARN {f.name}: page errors: {errors[:3]}")
+    finally:
+        ctx.close()
+
+
 def cmd_render(args) -> int:
     from playwright.sync_api import sync_playwright
 
@@ -245,7 +304,17 @@ def cmd_render(args) -> int:
         for f in args.files:
             f = Path(f).resolve()
             text = f.read_text(encoding="utf-8")
-            size = _meta(text, "promo-size") or "1080x1080"
+            sizes = [s.strip() for s in (_meta(text, "promo-size") or "1080x1080").split(",") if s.strip()]
+            motion = _meta(text, "promo-motion")
+            if motion:
+                for size in sizes:
+                    try:
+                        _render_motion(browser, f, size, float(motion), float(_meta(text, "promo-poster") or 0),
+                                       out_dir or f.parent, args)
+                    except Exception as e:  # noqa: BLE001 — 비율별로 계속 진행
+                        failures.append((f"{f.name} {size}", str(e).splitlines()[0][:160]))
+                continue
+            size = sizes[0]
             w, h = (int(x) for x in size.lower().split("x"))
             print_fmt = _meta(text, "promo-print")
             dest_dir = out_dir or f.parent
@@ -2433,6 +2502,7 @@ def main(argv=None) -> int:
     r.add_argument("--scale", type=float, default=2)
     r.add_argument("--pdf-only", action="store_true")
     r.add_argument("--timeout", type=int, default=15000)
+    r.add_argument("--fps", type=int, default=30, help="promo-motion 영상 프레임 수(초당)")
     r.set_defaults(fn=cmd_render)
 
     f = sub.add_parser("fill", help="슬롯 YAML → HTML")

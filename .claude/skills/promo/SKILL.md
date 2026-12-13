@@ -83,7 +83,7 @@ created: 2026-09-20
 ### `render [<id>]`
 
 1. `promo.py render content/out/<id>/visual/*.html --out content/out/<id>/final/`
-2. 생성된 PNG(인쇄물은 `-preview.png`)를 **Read로 열어 시각 검토**: 잘림·겹침·빈 슬롯·폰트 폴백 경고.
+2. 생성된 PNG(인쇄물은 `-preview.png`, 모션은 `-poster.png`·`-end.png`와 ffmpeg로 뽑은 중간 프레임)를 **Read로 열어 시각 검토**: 잘림·겹침·빈 슬롯·폰트 폴백 경고.
 3. 문제면 원인을 구분해 보고 — 문안 길이면 `visual` 재실행 제안, 템플릿 CSS면 `content/templates/visual/*.html` 수정 제안.
 4. `promo.py check content/out/<id>` 실행. PASS면 brief `status: final` + `promo.py index`. FAIL이면 항목 보고하고 final로 올리지 않는다.
 5. 응답 마지막에 **사용자 확인 사항**: 로고 파일, 학교 실명, 연락처 기입, 재단 배포 전 문의.

@@ -122,8 +122,11 @@ def create_server(root,remote,user_id,port=8765):
                 name=path.rsplit('/',1)[-1]
                 if name=='current_profile':self.reply(200,principal_profile())
                 elif name=='app_capabilities':
-                    shape=remote.request('GET','/rest/v1/',schema='bf').get('definitions',{}).get('comments',{}).get('properties',{})
-                    self.reply(200,{'comment_shape':'typed_parent' if 'parent_type' in shape else 'foreign_keys','comment_author_name':'author_name' in shape})
+                    definitions=remote.request('GET','/rest/v1/',schema='bf').get('definitions',{})
+                    shape=definitions.get('comments',{}).get('properties',{})
+                    executions=definitions.get('budget_executions',{}).get('properties',{})
+                    self.reply(200,{'comment_shape':'typed_parent' if 'parent_type' in shape else 'foreign_keys','comment_author_name':'author_name' in shape,
+                                    'execution_tax':'income_type' in executions})
                 elif name=='user_directory':
                     if self.command!='POST':raise AuthError(400,'INVALID_INPUT')
                     body=read_json(self);uuid.UUID(body.get('project_uuid',''))
