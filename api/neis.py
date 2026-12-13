@@ -3,12 +3,18 @@ import os, json
 from urllib.request import urlopen, Request
 from urllib.parse import quote, urlparse, parse_qs
 from http.server import BaseHTTPRequestHandler
+try:
+    from ._auth import authenticate, require_role, AuthError, SupabaseServer, send_json, cors_headers
+except ImportError:
+    from _auth import authenticate, require_role, AuthError, SupabaseServer, send_json, cors_headers
 
-NEIS_KEY = os.environ.get("NEIS_API_KEY", "aab253d940424f76a2de2bb786524694")
+NEIS_KEY = os.environ.get("NEIS_API_KEY", "")
 NEIS_BASE = "https://open.neis.go.kr/hub"
 
 def _fetch_neis(endpoint, params):
     """Fetch from NEIS API and return parsed JSON."""
+    if not NEIS_KEY:
+        raise RuntimeError("NEIS service is unavailable")
     qs = "&".join(f"{k}={quote(str(v))}" for k, v in params.items() if v)
     url = f"{NEIS_BASE}/{endpoint}?KEY={NEIS_KEY}&Type=json&{qs}"
     req = Request(url, headers={"User-Agent": "BeautifulFundBoard/1.0"})
@@ -21,12 +27,15 @@ class handler(BaseHTTPRequestHandler):
         action = qs.get("action", ["search"])[0]
 
         try:
+            require_role(authenticate(self.headers,SupabaseServer.from_environment()),{'admin','staff','viewer'})
             if action == "timetable":
                 self._handle_timetable(qs)
             else:
                 self._handle_search(qs)
-        except Exception as e:
-            self._json_response(500, {"error": str(e)})
+        except AuthError as exc:
+            self._json_response(exc.status,exc.payload())
+        except Exception:
+            self._json_response(503,AuthError(503,'SERVICE_UNAVAILABLE').payload())
 
     def _handle_search(self, qs):
         school_name = qs.get("q", [""])[0].strip()
@@ -91,8 +100,12 @@ class handler(BaseHTTPRequestHandler):
         self._json_response(200, results)
 
     def _json_response(self, status, data):
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        send_json(self,status,data)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        cors_headers(self)
         self.end_headers()
-        self.wfile.write(json.dumps(data, ensure_ascii=False).encode())
+
+    def log_message(self,format,*args):
+        pass

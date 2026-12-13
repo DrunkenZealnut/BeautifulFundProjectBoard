@@ -20,9 +20,13 @@ import sys
 import tempfile
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+try:
+    from ._auth import authenticate, require_role, AuthError, SupabaseServer, read_json, send_json, cors_headers
+except ImportError:
+    from _auth import authenticate, require_role, AuthError, SupabaseServer, read_json, send_json, cors_headers
 
 # Add hwpxskill scripts to path
-SCRIPTS_DIR = Path(__file__).parent / 'hwpxskill_scripts'
+SCRIPTS_DIR = Path(__file__).parent / '_hwpxskill_scripts'
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 # Template directory
@@ -128,9 +132,8 @@ def build_section_xml(sections):
 class handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
-            content_length = int(self.headers.get('Content-Length', 0))
-            body = self.rfile.read(content_length)
-            data = json.loads(body)
+            require_role(authenticate(self.headers,SupabaseServer.from_environment()),{'admin','staff'})
+            data = read_json(self,2*1024*1024)
 
             title = data.get('title', '문서')
             template = data.get('template', 'base')
@@ -168,7 +171,8 @@ class handler(BaseHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/octet-stream')
                 self.send_header('Content-Disposition', f"attachment; filename*=UTF-8''{safe_filename}")
-                self.send_header('Access-Control-Allow-Origin', '*')
+                self.send_header('Cache-Control','no-store')
+                cors_headers(self)
                 self.end_headers()
                 self.wfile.write(hwpx_bytes)
 
@@ -176,16 +180,15 @@ class handler(BaseHTTPRequestHandler):
                 section_path.unlink(missing_ok=True)
                 output_path.unlink(missing_ok=True)
 
-        except Exception as e:
-            self.send_response(500)
-            self.send_header('Content-Type', 'application/json')
-            self.send_header('Access-Control-Allow-Origin', '*')
-            self.end_headers()
-            self.wfile.write(json.dumps({'error': str(e)}).encode())
+        except AuthError as exc:
+            send_json(self,exc.status,exc.payload())
+        except Exception:
+            send_json(self,503,AuthError(503,'SERVICE_UNAVAILABLE').payload())
 
     def do_OPTIONS(self):
-        self.send_response(200)
-        self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Access-Control-Allow-Methods', 'POST, OPTIONS')
-        self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        self.send_response(204)
+        cors_headers(self)
         self.end_headers()
+
+    def log_message(self,format,*args):
+        pass
