@@ -473,6 +473,10 @@ INSERT INTO storage.buckets(id,name,public) VALUES ('attachments','attachments',
 -- Another app sharing the project keeps public month-folder originals in attachments with its own policies.
 CREATE POLICY other_app_attachments_read ON storage.objects FOR SELECT USING(bucket_id='attachments');
 CREATE POLICY other_app_attachments_delete ON storage.objects FOR DELETE USING(bucket_id='attachments' AND auth.role()='authenticated');
+CREATE POLICY other_app_attachments_insert ON storage.objects FOR INSERT WITH CHECK(bucket_id='attachments' AND auth.role()='authenticated');
+CREATE POLICY other_app_attachments_update ON storage.objects FOR UPDATE USING(bucket_id='attachments' AND auth.role()='authenticated');
+INSERT INTO storage.buckets(id,name,public) VALUES ('other-app-files','other-app-files',true);
+CREATE POLICY other_app_files_insert ON storage.objects FOR INSERT TO authenticated WITH CHECK(bucket_id='other-app-files');
 -- A known old app copy and an unrelated app sharing public must be distinguished.
 CREATE TABLE public.users (LIKE bf.users INCLUDING ALL);
 INSERT INTO public.users SELECT * FROM bf.users;
