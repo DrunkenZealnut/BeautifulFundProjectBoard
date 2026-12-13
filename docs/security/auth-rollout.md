@@ -49,7 +49,7 @@ Auth 생성 후 업무 사용자 연결에 실패하면 새로 만든 Auth 계�
 
 ## 증빙 파일 전환
 
-`202610070003_storage_protect.sql`은 혼합된 기존 attachments 버킷을 비공개로 만든다. 기존 키는 사업·자료 소유를 보장하지 않아 전환 전에는 관리자만 등록된 파일을 읽는다. 전환 기간을 공지하고 사업 귀속을 먼저 검토한다. 새 증빙은 `execution-evidence`, 일반 사업 첨부는 `project-files`, 직인은 `organization-private`에 보관한다. 공개 사진은 별도 `newsletter-assets`만 사용한다. 다른 앱 버킷의 정책은 유지한다.
+`202610070003_storage_protect.sql`은 혼합된 기존 attachments 버킷의 공개 플래그를 바꾸지 않는다. 같은 Supabase 프로젝트를 쓰는 다른 앱이 이 버킷의 최상위 월 폴더(`YYYY-MM/파일`) 원본을 공개 URL로 외부에 알렸고, 버킷을 비공개로 바꾸면 그 링크가 모두 깨지기 때문이다. 대신 RLS(목록·인증 다운로드·서명 URL 발급·쓰기)를 명령별 RESTRICTIVE 정책(`bf_storage_guard_select/insert/update/delete`)으로 막는다. 누구나 읽을 수 있는 것은 그 월 폴더 원본뿐이고(읽기 전용, RLS로는 누구도 쓰거나 지울 수 없다), 기존 BFPB 키는 사업·자료 소유를 보장하지 않아 전환 전에는 관리자만 등록된 파일을 읽는다. 다른 앱의 storage 정책 정의는 고치지 않는다. **공개 URL 다운로드는 RLS를 거치지 않으므로** attachments에 남은 BFPB 파일(`board/`·`gallery/`·`execution/`)은 정확한 주소를 아는 사람에게 계속 열린다. 아래 비공개 파일 전환(copy → switch → cleanup)으로 옮겨야 비로그인 읽기가 막힌다. 전환 기간을 공지하고 사업 귀속을 먼저 검토한다. 새 증빙은 `execution-evidence`, 일반 사업 첨부는 `project-files`, 직인은 `organization-private`에 보관한다. 공개 사진은 별도 `newsletter-assets`만 사용한다. 다른 앱 버킷의 정책은 유지한다.
 
 `python3 scripts/migrate_evidence.py --manifest /보호된경로/evidence.json`은 기본적으로 계획만 만든다. 서비스 키는 숨김 입력 또는 서버 환경으로 받는다. manifest는 0600으로 저장되며 서버 URL, 원본·대상 경로, 레코드 ID, 바이트·해시와 상태를 담는다. 계획을 확인한 뒤 같은 명령의 첫 인자로 `copy`, `switch`, `cleanup`을 차례로 지정한다. 각 단계는 중단 후 반복할 수 있다. 검증된 복사본과 현재 원본의 해시가 일치해야 참조를 변경하고, 다른 자료나 뉴스레터 스냅샷이 원본을 참조하면 삭제하지 않는다. `blocked` 또는 `reason`이 남은 항목은 검토 대상으로 취급한다.
 
