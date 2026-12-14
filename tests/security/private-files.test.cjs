@@ -82,3 +82,39 @@ test('logout while a gallery photo is being read changes no gallery row',async()
  await new Promise(r=>setImmediate(r));client.dispose();release(new ArrayBuffer(1));
  await assert.rejects(pending,{name:'AbortError'});assert.equal(updated,0);assert.equal(state.calls.length,0);
 });
+// Supabase Storage rejects non-ASCII object keys (InvalidKey); keys must stay ASCII while the original name is kept in metadata.
+const {storageName}=require('../../assets/js/private-files.js');
+const KEY_SAFE=/^[A-Za-z0-9._-]+$/;
+test('storage key name is ASCII-safe for Korean, spaces and symbols',()=>{
+ for(const name of ['영수증 2026.pdf','이체 확인증 (1).PDF','회의록#3 최종본.hwpx','사진.jpeg','한글만','.hidden','a b&c.png','x'.repeat(300)+'.txt','파일.확장자'])
+  {const key=storageName(name);assert.match(key,KEY_SAFE,name);assert.ok(key.length<=120,name);assert.ok(!key.startsWith('.'),name);}
+ assert.equal(storageName('photo.png'),'photo.png');
+ assert.equal(storageName('report_v2-final.PDF'),'report_v2-final.PDF');
+ assert.match(storageName('영수증 2026.pdf'),/\.pdf$/);
+ assert.match(storageName('이체 확인증 (1).PDF'),/\.PDF$/);
+ assert.equal(storageName(''),'file');
+});
+test('different Korean names map to different keys and NFC/NFD forms to the same key',()=>{
+ assert.notEqual(storageName('사진1.png'),storageName('사진2.png'));
+ assert.notEqual(storageName('영수증.pdf'),storageName('계약서.pdf'));
+ assert.equal(storageName('영수증.pdf'.normalize('NFD')),storageName('영수증.pdf'));
+});
+test('Korean filename uploads to an ASCII key and keeps the original name in metadata',async()=>{
+ const {sdk,state}=transport();const client=createClient(sdk,'https://local.example');
+ const file=new Blob(['virtual']);file.name='이체 확인증 2026.pdf';
+ const record=await client.upload('documents',{execution_id:'exec',file_name:file.name},file,PID);
+ const key=state.calls[1][2];assert.equal(key,record.file_path);
+ assert.match(key,new RegExp('^'+PID+'/'+record.id+'/[A-Za-z0-9._-]+\\.pdf$'));
+ assert.equal(record.file_name,'이체 확인증 2026.pdf');
+});
+test('Korean gallery image uploads to an ASCII key matching the attachment basename',async()=>{
+ const state={calls:[]};
+ const sdk={from:()=>({update:m=>({eq:()=>({select:()=>({single:async()=>({data:{...m}})})})}),insert:row=>({select:()=>({single:async()=>({data:row})})})}),storage:{from:b=>({upload:async p=>{state.calls.push(p);return{data:{path:p}};}})}};
+ const client=createClient(sdk,'https://local.example');const file=new Blob(['photo'],{type:'image/png'});file.name='행사 사진.png';
+ const gid='50000000-0000-0000-0000-000000000001';
+ const cover=await client.uploadGalleryImage({id:gid,project_id:PID},file);
+ const att=await client.upload('attachments',{original_filename:file.name},file,PID);
+ for(const p of state.calls)assert.match(p,/^[A-Za-z0-9/._-]+$/);
+ assert.equal(cover.image_path.split('/').pop(),att.file_path.split('/').pop());
+ assert.equal(cover.file_name,'행사 사진.png');
+});
