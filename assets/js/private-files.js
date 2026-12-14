@@ -1,6 +1,20 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else{root.BF=root.BF||{};root.BF.files=api;}})(globalThis,function(){
  'use strict';
  const buckets=['attachments','execution-evidence','project-files','organization-private','newsletter-assets'];
+ // Supabase Storage rejects non-ASCII object keys (InvalidKey). The key keeps only ASCII-safe characters;
+ // the original name stays in file_name/original_filename for display and download.
+ // When characters were replaced, a hash of the NFC name keeps different names on different keys.
+ function storageName(name){
+  const original=String(name||'').normalize('NFC'),dot=original.lastIndexOf('.');
+  const clean=s=>s.replace(/[^A-Za-z0-9._-]+/g,'_').replace(/^[._]+|[._]+$/g,'');
+  const rawExt=dot>0?original.slice(dot+1):'',ext=/^[A-Za-z0-9]{1,10}$/.test(rawExt)?rawExt:'';
+  const rawBase=ext?original.slice(0,dot):original;let base=clean(rawBase).slice(0,80);
+  if(base!==rawBase||(!ext&&rawExt)){
+   let h=0x811c9dc5;for(const c of original){h^=c.codePointAt(0);h=Math.imul(h,0x01000193)>>>0;}
+   base=(base?base+'-':'')+h.toString(16).padStart(8,'0');
+  }
+  return (base||'file')+(ext?'.'+ext:'');
+ }
  function createClient(supabase,serverUrl){
   const urls=new Map();let disposed=false;
   function location(record,column='file_path'){
@@ -65,7 +79,7 @@
    const fingerprint=await fingerprintOf(file).catch(()=>{throw new Error('파일을 읽지 못했습니다. 파일을 다시 선택해주세요.');});
    // 읽는 동안 로그아웃·사업 전환으로 종료됐으면 자료를 등록하지 않는다
    if(disposed)throw Object.assign(new Error('세션이 종료되었습니다.'),{name:'AbortError'});
-   const id=crypto.randomUUID(),name=(file.name||'file').replace(/[^a-zA-Z0-9가-힣._-]/g,'_');
+   const id=crypto.randomUUID(),name=storageName(file.name||'file');
    const record={...metadata,id,bucket_id:table==='documents'?'execution-evidence':'project-files',file_path:projectId+'/'+id+'/'+name,file_size:file.size};
    const result=await supabase.from(table).insert(record).select().single();
    if(result.error||!result.data)throw new Error('파일 자료를 등록하지 못했습니다. 업로드를 시작하지 않았습니다.');
@@ -76,7 +90,7 @@
    if(!/^[-a-f0-9]{36}$/i.test(gallery.id||'')||!/^[-a-f0-9]{36}$/i.test(gallery.project_id||'')||!file.type?.startsWith('image/'))throw new Error('사업 사진과 배정을 확인해주세요.');
    const fingerprint=await fingerprintOf(file).catch(()=>{throw new Error('사진 파일을 읽지 못했습니다. 파일을 다시 선택해주세요.');});
    if(disposed)throw Object.assign(new Error('세션이 종료되었습니다.'),{name:'AbortError'});
-   const name=(file.name||'photo').replace(/[^a-zA-Z0-9가-힣._-]/g,'_');
+   const name=storageName(file.name||'photo');
    const metadata={bucket_id:'project-files',image_path:gallery.project_id+'/'+gallery.id+'/'+name};
    const result=await supabase.from('galleries').update(metadata).eq('id',gallery.id).select().single();
    if(result.error||!result.data)throw new Error('사진 자료를 등록하지 못했습니다. 업로드를 시작하지 않았습니다.');
@@ -87,5 +101,5 @@
    dispose(){disposed=true;for(const url of urls.values())URL.revokeObjectURL(url);urls.clear();}
   };
  }
- return {createClient};
+ return {createClient,storageName};
 });
